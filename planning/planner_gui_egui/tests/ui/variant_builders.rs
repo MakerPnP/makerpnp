@@ -4,6 +4,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use egui::accesskit::Role;
+
 use crate::fixture::App;
 use crate::workflow::create_project_with_an_assigned_variant;
 
@@ -1345,6 +1347,70 @@ fn the_bom_is_shown_once_the_variant_is_built() {
         mpn - manufacturer > y - x,
         "Manufacturer: {manufacturer}, Mpn: {mpn}, X: {x}, Y: {y}"
     );
+}
+
+/// `VBGUI-3`, `VBGUI-12`, `VARB-10`, the BOM's format is chosen, saved, and the BOM built and shown in it.
+#[test]
+fn a_bom_is_built_in_the_format_chosen() {
+    let mut app = App::start();
+    let folder = app.folder();
+    given_a_design(&folder);
+    create_design_variant(&mut app, &folder);
+    app.wait_for_tab(FILE_NAME);
+    choose(&mut app, "Parts", folder.join("parts.csv"));
+    choose(&mut app, "Part mappings", folder.join("part-mappings.csv"));
+
+    // the standard format, the default, above the BOM's file.
+    app.wait_for_combo_box_value("BOM format", "Standard");
+    let [output_placements, bom_format, output_bom] = [
+        app.field_rect("Output placements"),
+        app.rect_of(Role::ComboBox, "BOM format"),
+        app.field_rect("Output BOM"),
+    ];
+    assert!(
+        output_placements.top() < bom_format.top() && bom_format.top() < output_bom.top(),
+        "Output placements: {output_placements:?}, BOM format: {bom_format:?}, Output BOM: {output_bom:?}"
+    );
+    // `VBGUI-8`, as wide as the other fields.
+    assert_eq!(
+        (bom_format.left(), bom_format.right()),
+        (output_bom.left(), output_bom.right())
+    );
+    app.choose_from_combo_box("BOM format", "JLC PCBA");
+    app.click_button("Save changes");
+    app.wait_for_enabled_button("Build");
+    let saved = fs::read_to_string(folder.join(FILE_NAME)).unwrap();
+    assert!(saved.contains("\"bom_format\": \"JlcPcba\""), "{saved}");
+
+    app.click_button("Build");
+    app.wait_for_text("Built.");
+    let bom = fs::read_to_string(folder.join("board1_default_bom.csv")).unwrap();
+    assert!(bom.starts_with("\"MPN1 (MFR1)\",\"R1\","), "{bom}");
+
+    app.double_click_text("BOM");
+    app.wait_for_tab("BOM");
+    app.wait_for_text("JLCPCB Part");
+    app.wait_for_text("MPN1 (MFR1)");
+    let headers =
+        ["Designator", "Footprint", "JLCPCB Part", "Quantity", "Comment"].map(|header| app.text_position(header).x);
+    assert!(headers.is_sorted(), "{headers:?}");
+    // `FORM-15`, a footprint's column is wider than a quantity's.
+    let [footprint, jlcpcb_part, quantity, comment] =
+        ["Footprint", "JLCPCB Part", "Quantity", "Comment"].map(|header| app.text_position(header).x);
+    assert!(
+        jlcpcb_part - footprint > comment - quantity,
+        "Footprint: {footprint}, JLCPCB Part: {jlcpcb_part}, Quantity: {quantity}, Comment: {comment}"
+    );
+
+    app.wait_for_logs_in_order(&[
+        "planner_gui_egui::ui_app::app_tabs::variant_builder: VariantBuilderTab command. command: Changed(BomFormat(JlcPcba))",
+        "planner_gui_egui::ui_app::app_tabs::variant_builder: VariantBuilderTab command. command: SaveClicked",
+        "planner_gui_egui::ui_app::app_tabs::variant_builder: VariantBuilderTab command. command: BuildClicked",
+        "variantbuilder_app: Built variant. path: '",
+        "stores_app: Received event. event: OpenTable { kind: Bom { format: JlcPcba }, source: ",
+        "stores_app: Loaded table. kind: Bom { format: JlcPcba }, source: '",
+    ]);
+    app.assert_not_logged("Event failed.");
 }
 
 /// The table of the substitutions as they're applied, its header and its rows (`VBGUI-7`).

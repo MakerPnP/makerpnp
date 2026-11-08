@@ -22,7 +22,7 @@ use variantbuilder_app::variant_builders::{
     DEFAULT_VARIANT_NAME, SubstitutionsSource, design_name, file_name, placements_extensions, source_path, stored_path,
 };
 use variantbuilder_app::{
-    EdaTool, Event, NewVariantBuilder, VariantBuilderChange, VariantBuilderFile, VariantBuilderStatus,
+    BomFormat, EdaTool, Event, NewVariantBuilder, VariantBuilderChange, VariantBuilderFile, VariantBuilderStatus,
     VariantBuilderView,
 };
 
@@ -915,6 +915,8 @@ impl VariantBuilderTab {
             ),
         ];
 
+        let bom_format_label = tr!("variant-builder-input-bom-format");
+
         let mut labels = vec![
             eda_label.clone(),
             placements_label.clone(),
@@ -925,6 +927,7 @@ impl VariantBuilderTab {
             global_label.clone(),
             assembly_rules_label.clone(),
             design_label.clone(),
+            bom_format_label.clone(),
         ];
         labels.extend(
             lists
@@ -999,7 +1002,32 @@ impl VariantBuilderTab {
 
         group(ui, "output", Some(tr!("variant-builder-group-output")), &mut |rows| {
             // typed, relative to the variant builder's folder, or its defaults if they're empty.
-            for (label, value, change) in outputs.iter() {
+            for (index, (label, value, change)) in outputs.iter().enumerate() {
+                // `VBGUI-3`, the BOM's format, above its file, as it's the BOM's (`VARB-10`).
+                if index == 1 {
+                    rows.row(&bom_format_label, |ui| {
+                        egui::ComboBox::from_id_salt(ui.id().with("bom_format"))
+                            .width(ui.available_width())
+                            .selected_text(bom_format_label_of(file.bom_format))
+                            .show_ui(ui, |ui| {
+                                for bom_format in BomFormat::ALL {
+                                    if ui
+                                        .add(Button::selectable(
+                                            file.bom_format == bom_format,
+                                            bom_format_label_of(bom_format),
+                                        ))
+                                        .clicked()
+                                    {
+                                        send(VariantBuilderTabUiCommand::Changed(VariantBuilderChange::BomFormat(
+                                            bom_format,
+                                        )));
+                                    }
+                                }
+                            })
+                            .response
+                            .named(bom_format_label.clone());
+                    });
+                }
                 rows.row(label, |ui| {
                     let mut text = value
                         .as_ref()
@@ -1395,6 +1423,14 @@ fn eda_tool_label(eda_tool: Option<EdaTool>) -> String {
         Some(EdaTool::DipTrace) => "DipTrace".to_string(),
         Some(EdaTool::KiCad) => "KiCad".to_string(),
         Some(EdaTool::EasyEda) => "EasyEDA".to_string(),
+    }
+}
+
+/// A BOM format's name, as `VARB-10` names it.
+fn bom_format_label_of(bom_format: BomFormat) -> String {
+    match bom_format {
+        BomFormat::Standard => tr!("variant-builder-bom-format-standard"),
+        BomFormat::JlcPcba => tr!("variant-builder-bom-format-jlc-pcba"),
     }
 }
 

@@ -236,6 +236,13 @@ variant is a target, for later (`UNITASG-7`).
 | 14d. A GUI test checks the logs in order, for a project with the design, of another variant, and one without. | Done |
 | 14e. Many placements at once: selecting a BOM item's row locates each of its designators, found in the variant's placements; each viewer marks those on its side, replacing its markers, so none are left on the other side's (`ISSUE-27`), pans to the centre of their box, zooming only if it's out of view, with a 10% margin, and a viewer with none keeps its view; and, all on one side, that side's viewer is shown, if the other's was showing in the same group of tabs (`VBGUI-18`, `UNITASG-8`, `UNITASG-9`). | Done |
 
+### Step 15, the BOM
+
+| What | Status |
+|---|---|
+| 15a. The BOM's format, `Standard`, the default, with headers, or `JlcPcba`, for JLCPCB's assembly service, without: the variant builder's `bom_format`, set with `variantbuilder_cli`'s `--bom-format`, and in the GUI with "BOM format", above "Output BOM"; a BOM read as a table in its format (`VARB-10`, `STORE-17`, `VBGUI-3`, `VBGUI-12`). | Done |
+| 15b. Confirming BOM items. | To do |
+
 ### Step 16, mapping results
 
 Ideas from the discussion of step 12 on 2026-11-08, for the mapping results' view, to be designed with the project's

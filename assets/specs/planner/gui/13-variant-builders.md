@@ -31,7 +31,7 @@ what the file says: first what's set as it's created (`VBGUI-1`), then the rest 
 | "`Part matching`" | "`Parts`", "`Part mappings`", "`Global substitutions`" |
 | "`Design specific`" | "`Assembly rules`", "`Design substitutions`" |
 | "`Reference designators`" | "`Ref-des list`", "`Exclusion list`", "`No-place list`" |
-| "`Output`" | "`Output placements`", "`Output BOM`" |
+| "`Output`" | "`Output placements`", "`BOM format`", "`Output BOM`" |
 
 Each ref-des list is shown, and typed, separated by commas. Each list of files is a table, with the columns
 "`Order`", the file's place in the list, "`File`", its path, relative to the variant builder's folder or absolute
@@ -42,7 +42,8 @@ isn't shown yet. *Target*: a list of load-outs, one for each pick-and-place mach
 list of files.
 
 **VBGUI-3 — Changing a design variant.** *Confirmed.* The user MUST be able to change each field in the groups: the
-text fields by typing, each data source by choosing its file with "`<field>: Choose`", or clearing it with
+text fields by typing, "`BOM format`" by choosing "`Standard`" or "`JLC PCBA`" from a list (`VARB-10`), shown above
+"`Output BOM`", as it's the BOM's, each data source by choosing its file with "`<field>: Choose`", or clearing it with
 "`<field>: Clear`", and each list of files with "`<field>: Add`", "`<field>: Move up <file>`",
 "`<field>: Move down <file>`" and "`<field>: Remove <file>`" (`VBGUI-2`). A file
 chosen MUST be kept relative to the variant builder's folder, or absolute if it's outside it (`VARB-1`). The changes
@@ -116,7 +117,8 @@ it can't be read, or why its last change was refused, the row buttons of a table
 **VBGUI-12 — The build's output.** *Confirmed.* The "`Build output`" panel is where the mapping results are to be
 shown, and until then MUST say "`The mapping results are to come.`" (the Variant Builder mission's step 16). Its
 "`Variant placements`" and "`BOM`" nodes MUST open panels named so, showing the variant's placements and BOM as tables, as
-`VBGUI-11` does, from where building writes them (`VARB-9`), as the file says, without the changes not yet saved. Until
+`VBGUI-11` does, from where building writes them (`VARB-9`), as the file says, without the changes not yet saved, the
+BOM read in the file's format, its columns being the format's (`VARB-10`, `STORE-17`). Until
 the variant is built, the panel says "`Data source not found.`", and once it's built it's shown, as the output is
 watched (`VBGUI-11`).
 
@@ -347,6 +349,13 @@ asks to locate, such as "`Locate design components. design: 'board1', ref_des: [
   "`variantbuilder_app: Built variant.`",
   "`stores_app: Received event. event: TableSourceChanged { kind: Bom { format: Standard }, `" and
   "`stores_app: Loaded table. kind: Bom { format: Standard }, `" are logged, in order (`VBGUI-12`).
+- `tests/ui/variant_builders.rs`'s `a_bom_is_built_in_the_format_chosen` checks "`BOM format`" shows "`Standard`" to
+  begin with, chooses "`JLC PCBA`", saves, checking the file has `"bom_format": "JlcPcba"`, builds, and checks the BOM
+  written has no headers, and its panel shows the JLC PCBA format's columns, "`Designator`", "`Footprint`",
+  "`JLCPCB Part`", "`Quantity`" and "`Comment`", in order, and that the tab's
+  "`Changed(BomFormat(JlcPcba))`", "`SaveClicked`", "`BuildClicked`" and
+  "`stores_app: Loaded table. kind: Bom { format: JlcPcba }, `" are logged, in order (`VBGUI-3`, `VBGUI-12`,
+  `VARB-10`).
 - `tests/ui/variant_builders.rs` checks the "`Overview`"'s fields are narrower once the window is, as it's beside the
   explorer (`VBGUI-8`, `VBGUI-9`).
 - `tests/ui/variant_builders.rs` opens part mappings with an exact pattern, a valid regular expression and one that
