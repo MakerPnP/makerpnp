@@ -341,17 +341,18 @@ asks to locate, such as "`Locate design components. design: 'board1', ref_des: [
   "`Event failed.`" (`VBGUI-10`, `VBGUI-11`).
 - `tests/ui/variant_builders.rs` double-clicks "`Build output`", checking it says the mapping results are to come, then
   "`BOM`", checking it says "`Data source not found.`", then builds the variant, and checks the BOM's panel shows its
-  columns and rows, and that the tab's "`ShowPanel(BuildOutput)`" and "`ShowPanel(Output(Bom))`",
-  "`stores_app: Received event. event: OpenTable { kind: Bom, `", "`stores_app: Event failed. error: DataSourceNotFound {`",
-  the tab's "`BuildClicked`", "`variantbuilder_app: Built variant.`",
-  "`stores_app: Received event. event: TableSourceChanged { kind: Bom, `" and "`stores_app: Loaded table. kind: Bom, `"
-  are logged, in order (`VBGUI-12`).
+  columns, the standard format's, the default (`VARB-10`), and rows, and that the tab's "`ShowPanel(BuildOutput)`"
+  and "`ShowPanel(Output(Bom))`", "`stores_app: Received event. event: OpenTable { kind: Bom { format: Standard }, `",
+  "`stores_app: Event failed. error: DataSourceNotFound {`", the tab's "`BuildClicked`",
+  "`variantbuilder_app: Built variant.`",
+  "`stores_app: Received event. event: TableSourceChanged { kind: Bom { format: Standard }, `" and
+  "`stores_app: Loaded table. kind: Bom { format: Standard }, `" are logged, in order (`VBGUI-12`).
 - `tests/ui/variant_builders.rs` checks the "`Overview`"'s fields are narrower once the window is, as it's beside the
   explorer (`VBGUI-8`, `VBGUI-9`).
 - `tests/ui/variant_builders.rs` opens part mappings with an exact pattern, a valid regular expression and one that
   isn't, checks each is shown, as the data source has it, its columns in order, and that hovering the one that isn't
-  valid says "`Matched by DipTrace.`", as its cell is red, and "`regex parse error`" (`VBGUI-13`), and checks a BOM's
-  comment is its last column. `data_sources::table`'s tests check
+  valid says "`Matched by DipTrace.`", as its cell is red, and "`regex parse error`" (`VBGUI-13`).
+  `data_sources::table`'s tests check
   a pattern's colour, in the dark and light themes, as the GUI's tests can't see colours (`VBGUI-11`).
 - `tests/ui/variant_builders.rs`'s `a_data_sources_columns_can_be_resized` drags the edges between part mappings'
   columns and checks each column is as much wider as the edge was dragged; it's the regression test for `ISSUE-24`

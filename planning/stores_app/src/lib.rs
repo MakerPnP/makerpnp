@@ -20,11 +20,12 @@ use crux_core::render::RenderOperation;
 pub use crux_core::Core;
 use crux_core::{render, App, Command, Request};
 pub use stores_protocol::{
-    quoted_list, AddColumnsError, AssemblyRule, AssemblyRulesViewItem, BomViewItem, Cell, ColumnPosition, ColumnRef,
+    quoted_list, AddColumnsError, AssemblyRule, AssemblyRulesViewItem, BomFormat, Cell, ColumnPosition, ColumnRef,
     ColumnValue, EdaPlacement, EdaPlacementsViewItem, EdaSubstitutionRuleTransformItem, EdaTool, FieldChange,
-    FieldPattern, FieldValue, Part, PartMappingsViewItem, Parts, PartsSource, PartsViewItem, PartsWriteError, Pattern,
-    Placement, PlacementsViewItem, RefDes, Revision, RowKey, RowOrdering, RowRef, RowsChange, Source, StoresOperation,
-    StoresOutput, SubstitutionsViewItem, Table, TableColumn, TableKind, TableRecords, TableRow,
+    FieldPattern, FieldValue, JlcPcbaBomViewItem, Part, PartMappingsViewItem, Parts, PartsSource, PartsViewItem,
+    PartsWriteError, Pattern, Placement, PlacementsViewItem, RefDes, Revision, RowKey, RowOrdering, RowRef, RowsChange,
+    Source, StandardBomViewItem, StoresOperation, StoresOutput, SubstitutionsViewItem, Table, TableColumn, TableKind,
+    TableRecords, TableRow,
 };
 use thiserror::Error;
 use tracing::{debug, info, warn};

@@ -29,7 +29,7 @@ pub use pnp::part::Part;
 pub use pnp::placement::RefDes;
 use serde_with::serde_as;
 pub use stores::assembly_rules::AssemblyRuleSource;
-use stores::bom::JLCPCBBOMRecord;
+use stores::bom::{JLCPCBBOMRecord, StandardBomRecord};
 pub use stores::eda_placements::EdaPlacementsSource;
 pub use stores::load_out::LoadOutSource;
 pub use stores::part_mappings::PartMappingsSource;
@@ -39,7 +39,8 @@ pub use stores::placements::PlacementsSource;
 pub use stores::substitutions::EdaSubstitutionsSource;
 use stores::{assembly_rules, part_mappings, substitutions};
 pub use stores_protocol::{
-    Document, Parts, PartsViewItem, Records, RecordsKind, RecordsOf, Revision, Source, StoresOperation, StoresOutput,
+    BomFormat, Document, Parts, PartsViewItem, Records, RecordsKind, RecordsOf, Revision, Source, StoresOperation,
+    StoresOutput,
 };
 use termtree::Tree;
 use thiserror::Error;
@@ -163,6 +164,7 @@ struct BuildArgs {
     assembly_rules: Option<AssemblyRuleSource>,
     output: String,
     output_bom: Option<String>,
+    bom_format: BomFormat,
     ref_des_exclude_list: Vec<String>,
     ref_des_disable_list: Vec<String>,
 }
@@ -508,6 +510,7 @@ fn build_assembly_variant(args: &BuildArgs, inputs: Inputs) -> Result<Outputs, E
         eda_tool,
         assembly_variant,
         output_bom,
+        bom_format,
         ref_des_exclude_list,
         ref_des_disable_list,
         ..
@@ -615,7 +618,12 @@ fn build_assembly_variant(args: &BuildArgs, inputs: Inputs) -> Result<Outputs, E
     let placements = output_csv(matched_mappings)?;
 
     let bom = match output_bom {
-        Some(_) => Some(output_bom_csv(eda_tool, matched_mappings, &parts_and_meta_data)?),
+        Some(_) => Some(output_bom_csv(
+            eda_tool,
+            *bom_format,
+            matched_mappings,
+            &parts_and_meta_data,
+        )?),
         None => None,
     };
 
@@ -666,15 +674,15 @@ fn csv_contents(writer: csv::Writer<Vec<u8>>) -> anyhow::Result<String> {
     Ok(String::from_utf8(contents)?)
 }
 
-/// The variant's BOM, as CSV.
+/// The variant's BOM, as CSV, in the format (`VARB-10`): the standard one with headers, JLC PCBA's without.
 fn output_bom_csv(
     eda_tool: EdaTool,
+    bom_format: BomFormat,
     matched_mappings: &Vec<PlacementPartMappingResult>,
     parts_and_meta_data: &Vec<(Part, HashMap<String, String>)>,
 ) -> anyhow::Result<String> {
-    // FIXME normal = headers, JLCPCB = no-headers.
     let mut writer = csv::WriterBuilder::new()
-        .has_headers(false)
+        .has_headers(matches!(bom_format, BomFormat::Standard))
         .quote_style(QuoteStyle::Always)
         .from_writer(vec![]);
 
@@ -725,24 +733,25 @@ fn output_bom_csv(
             .collect::<Vec<_>>()
             .join(", ");
 
-        // let bom_record = BOMRecord {
-        //     ref_des_set: ref_des_set_joined,
-        //     manufacturer: part.manufacturer,
-        //     mpn: part.mpn,
-        //     quantity,
-        // };
+        match bom_format {
+            BomFormat::Standard => writer.serialize(StandardBomRecord {
+                ref_des_set: ref_des_set_joined,
+                manufacturer: part.manufacturer,
+                mpn: part.mpn,
+                quantity,
+            })?,
+            BomFormat::JlcPcba => {
+                let meta_data = parts_and_meta_data.get(&part);
 
-        let meta_data = parts_and_meta_data.get(&part);
-
-        let bom_record = JLCPCBBOMRecord {
-            comment: format!("{} ({})", part.mpn, part.manufacturer),
-            designator: ref_des_set_joined,
-            footprint,
-            jlcpcb_part: meta_data.and_then(|part_meta_data| part_meta_data.get("LCSC").cloned()),
-            quantity,
-        };
-
-        writer.serialize(bom_record)?;
+                writer.serialize(JLCPCBBOMRecord {
+                    comment: format!("{} ({})", part.mpn, part.manufacturer),
+                    designator: ref_des_set_joined,
+                    footprint,
+                    jlcpcb_part: meta_data.and_then(|part_meta_data| part_meta_data.get("LCSC").cloned()),
+                    quantity,
+                })?
+            }
+        }
     }
 
     csv_contents(writer)

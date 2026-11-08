@@ -486,6 +486,8 @@ mod tests {
             csv_output_arg.as_str(),
             "--ref-des-list R1,R3,R4,D1,C1,J1,TP1,TP2",
             "--ref-des-no-place-list TP1,TP2",
+            // `VARBCLI-2`, `VARB-10`
+            "--bom-format jlc-pcba",
         ]);
 
         // and
@@ -512,7 +514,7 @@ mod tests {
             "variantbuilder_app: Created variant builder. path: '",
             "variantbuilder_app: Received event. event: Configure {",
             "variantbuilder_app: Configured variant builder. path: '",
-            "change_count: 11",
+            "change_count: 12",
             "variantbuilder_app: Received event. event: Build {",
             "variantbuilder_app::variant_builders: Building variant. path: '",
             "Loaded 9 placements\n",
@@ -537,6 +539,14 @@ mod tests {
         println!("{}", csv_content);
 
         assert_csv_content(csv_content, expected_csv_content);
+
+        // `VARB-10`, in JLC PCBA's format, without headers, the parts in order, CONN_MFR1's first, the comment first.
+        let bom_content = read_to_string(temp_dir.path().join("job1_bom.csv"))?;
+        println!("{}", bom_content);
+        assert!(
+            bom_content.starts_with("\"CONN1 (CONN_MFR1)\",\"J1\",\""),
+            "{bom_content}"
+        );
 
         Ok(())
     }
@@ -772,6 +782,17 @@ mod tests {
         println!("{}", csv_content);
 
         assert_csv_content(csv_content, expected_csv_content);
+
+        // `VARB-10`, in the standard format, the default, with headers.
+        let bom_content = read_to_string(temp_dir.path().join("job1_bom.csv"))?;
+        assert_csv_content(
+            bom_content,
+            indoc! {r#"
+                "RefDesSet","Manufacturer","Mpn","Quantity"
+                "R1","RES_MFR1","RES1","1"
+            "#}
+            .to_string(),
+        );
 
         Ok(())
     }
@@ -1175,7 +1196,9 @@ mod help {
                   --output <FILE>
                       Output CSV file [default: <name>_placements.csv]
                   --output-bom <FILE>
-                      Output BOM CSV file (Currently JLCPCB format only) [default: <name>_bom.csv]
+                      Output BOM CSV file [default: <name>_bom.csv]
+                  --bom-format <FORMAT>
+                      Output BOM format [possible values: standard, jlc-pcba]
                   --ref-des-list [<REF_DES>...]
                       List of reference designators for assembly variant (all if there are none), none to clear it
                   --clear <OPTION>...

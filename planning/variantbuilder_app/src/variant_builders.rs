@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use eda::EdaTool;
-use stores_protocol::{Revision, StoresOperation, StoresOutput};
+use stores_protocol::{BomFormat, Revision, StoresOperation, StoresOutput};
 use thiserror::Error;
 use tracing::info;
 
@@ -53,6 +53,8 @@ pub struct VariantBuilderFile {
 
     pub output_placements: Option<PathBuf>,
     pub output_bom: Option<PathBuf>,
+    /// The BOM's format, `Standard` unless chosen (`VARB-10`).
+    pub bom_format: BomFormat,
 }
 
 impl Default for VariantBuilderFile {
@@ -73,6 +75,7 @@ impl Default for VariantBuilderFile {
             ref_des_no_place_list: vec![],
             output_placements: None,
             output_bom: None,
+            bom_format: BomFormat::default(),
         }
     }
 }
@@ -94,6 +97,8 @@ pub enum VariantBuilderChange {
     RefDesNoPlaceList(Vec<String>),
     OutputPlacements(Option<PathBuf>),
     OutputBom(Option<PathBuf>),
+    /// Never cleared, as a BOM always has a format (`VARB-10`).
+    BomFormat(BomFormat),
 }
 
 /// The list a substitutions data source is from (`VARB-1`).
@@ -152,6 +157,7 @@ impl VariantBuilderFile {
             VariantBuilderChange::RefDesNoPlaceList(list) => self.ref_des_no_place_list = list,
             VariantBuilderChange::OutputPlacements(path) => self.output_placements = path,
             VariantBuilderChange::OutputBom(path) => self.output_bom = path,
+            VariantBuilderChange::BomFormat(format) => self.bom_format = format,
         }
     }
 
@@ -232,6 +238,7 @@ impl VariantBuilderFile {
             assembly_rules: self.assembly_rules.as_ref().map(source),
             output: outputs.placements.display().to_string(),
             output_bom: Some(outputs.bom.display().to_string()),
+            bom_format: self.bom_format,
             ref_des_exclude_list: self.ref_des_exclusion_list.clone(),
             ref_des_disable_list: self.ref_des_no_place_list.clone(),
         })

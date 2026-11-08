@@ -308,8 +308,37 @@ pub enum TableKind {
     Parts,
     /// A variant's placements, as built.
     Placements,
-    /// A variant's BOM, as built.
-    Bom,
+    /// A variant's BOM, as built, whose format is the variant builder's (`VARB-10`).
+    Bom {
+        format: BomFormat,
+    },
+}
+
+/// The format of a variant's BOM (`VARB-10`).
+#[derive(
+    serde::Serialize,
+    serde::Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Default
+)]
+pub enum BomFormat {
+    /// With headers, each part's ref-des, manufacturer, MPN and quantity.
+    #[default]
+    Standard,
+    /// For JLCPCB's assembly service, without headers.
+    JlcPcba,
+}
+
+impl BomFormat {
+    /// Every format, in the order a front end offers them.
+    pub const ALL: [BomFormat; 2] = [BomFormat::Standard, BomFormat::JlcPcba];
 }
 
 /// A data source's records, of its kind, each a view item, in the order the data source has them (`STORE-17`).
@@ -325,7 +354,10 @@ pub enum Table {
     /// Each part with a value of every other name the data source has.
     Parts(Vec<PartsViewItem>),
     Placements(Vec<PlacementsViewItem>),
-    Bom(Vec<BomViewItem>),
+    /// A BOM in the standard format (`VARB-10`).
+    StandardBom(Vec<StandardBomViewItem>),
+    /// A BOM in the JLC PCBA format (`VARB-10`).
+    JlcPcbaBom(Vec<JlcPcbaBomViewItem>),
 }
 
 /// A row of a table whose kind can be changed, as a front end shows it, and changes it (`STORE-19`).
@@ -450,9 +482,19 @@ pub struct PlacementsViewItem {
     pub placement: Placement,
 }
 
-/// A row of a variant's BOM, as built, in JLCPCB's format: the placements of a part, and how many there are.
+/// A row of a variant's BOM, as built, in the standard format: a part, its placements, and how many there are
+/// (`VARB-10`).
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
-pub struct BomViewItem {
+pub struct StandardBomViewItem {
+    pub designators: Vec<RefDes>,
+    pub part: Part,
+    pub quantity: usize,
+}
+
+/// A row of a variant's BOM, as built, in the JLC PCBA format: the placements of a part, and how many there are
+/// (`VARB-10`).
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
+pub struct JlcPcbaBomViewItem {
     pub designators: Vec<RefDes>,
     pub footprint: String,
     /// JLCPCB's part code, such as `C1234`, if the part has one.
@@ -594,7 +636,8 @@ impl Table {
             Table::AssemblyRules(items) => items.len(),
             Table::Parts(items) => items.len(),
             Table::Placements(items) => items.len(),
-            Table::Bom(items) => items.len(),
+            Table::StandardBom(items) => items.len(),
+            Table::JlcPcbaBom(items) => items.len(),
         }
     }
 
@@ -728,7 +771,13 @@ impl Table {
                 TableColumn::new("Y", Y),
                 TableColumn::new("Rotation", Rotation),
             ],
-            Table::Bom(_) => vec![
+            Table::StandardBom(_) => vec![
+                TableColumn::new("RefDesSet", Designator),
+                TableColumn::new("Manufacturer", Manufacturer),
+                TableColumn::new("Mpn", Mpn),
+                TableColumn::new("Quantity", Quantity),
+            ],
+            Table::JlcPcbaBom(_) => vec![
                 TableColumn::new("Designator", Designator),
                 TableColumn::new("Footprint", Footprint),
                 TableColumn::new("JLCPCB Part", JlcpcbPart),
@@ -832,17 +881,20 @@ impl Table {
                     _ => empty(),
                 }
             }
-            Table::Bom(items) => {
+            Table::StandardBom(items) => {
                 let item = &items[row];
                 match value {
-                    Designator => text(
-                        &item
-                            .designators
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                    ),
+                    Designator => text(&designators(&item.designators)),
+                    Manufacturer => borrowed(item.part.manufacturer.as_str()),
+                    Mpn => borrowed(item.part.mpn.as_str()),
+                    Quantity => display(&item.quantity),
+                    _ => empty(),
+                }
+            }
+            Table::JlcPcbaBom(items) => {
+                let item = &items[row];
+                match value {
+                    Designator => text(&designators(&item.designators)),
                     Footprint => borrowed(item.footprint.as_str()),
                     JlcpcbPart => item
                         .jlcpcb_part
@@ -855,6 +907,15 @@ impl Table {
             }
         }
     }
+}
+
+/// A BOM item's designators, joined as the Variant Builder joins them.
+fn designators(designators: &[RefDes]) -> String {
+    designators
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The names, each once, in the order they're first found.

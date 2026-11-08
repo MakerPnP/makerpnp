@@ -19,10 +19,10 @@ fn table(trace_path: &Path, args: &[&str]) -> Result<Output, anyhow::Error> {
     Ok(cmd.args(all_args).output()?)
 }
 
-/// `STORE-17`, `STORE-18`, a BOM, written without headers, as JLCPCB's are, is listed with JLCPCB's columns, the comment
-/// last, and its values as they are.
+/// `STORE-17`, `STORE-18`, a BOM in the JLC PCBA format, written without headers, as JLCPCB's are, is listed with
+/// JLCPCB's columns, the comment last, and its values as they are.
 #[test]
-fn lists_a_bom() -> Result<(), anyhow::Error> {
+fn lists_a_jlc_pcba_bom() -> Result<(), anyhow::Error> {
     let temp_dir = tempdir()?;
     let bom_path = temp_dir
         .path()
@@ -35,6 +35,8 @@ fn lists_a_bom() -> Result<(), anyhow::Error> {
     let output = table(&trace_path, &[
         "--kind",
         "bom",
+        "--bom-format",
+        "jlc-pcba",
         "--source",
         bom_path.to_str().unwrap(),
         "list",
@@ -53,12 +55,64 @@ fn lists_a_bom() -> Result<(), anyhow::Error> {
         "stores_app: Received event. event: TableSourceResolved {",
         "stores_service: Performing stores operation. operation: ReadTable {",
         "stores_app: Received event. event: TableRead {",
-        "stores_app: Loaded table. kind: Bom, source: '",
+        "stores_app: Loaded table. kind: Bom { format: JlcPcba }, source: '",
         "row_count: 1",
     ]);
     assert!(!trace.contains("Event failed."));
     // `STORE-9`, the CLI is done before the file could change, so it doesn't watch it.
     assert!(!trace.contains("Watching the data source."));
+
+    Ok(())
+}
+
+/// `STORE-17`, `STORE-18`, `VARB-10`, a BOM in the standard format is listed by its headers, and a BOM can't be listed
+/// without its format.
+#[test]
+fn lists_a_standard_bom() -> Result<(), anyhow::Error> {
+    let temp_dir = tempdir()?;
+    let bom_path = temp_dir
+        .path()
+        .join("board1_default_bom.csv");
+    write(&bom_path, indoc! {r#"
+        "RefDesSet","Manufacturer","Mpn","Quantity"
+        "R1, R2","MFR1","MPN1","2"
+    "#})?;
+    let trace_path = temp_dir.path().join("trace.log");
+
+    let output = table(&trace_path, &[
+        "--kind",
+        "bom",
+        "--bom-format",
+        "standard",
+        "--source",
+        bom_path.to_str().unwrap(),
+        "list",
+    ])?;
+
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8(output.stdout)?, indoc! {r#"
+        "RefDesSet","Manufacturer","Mpn","Quantity"
+        "R1, R2","MFR1","MPN1","2"
+    "#});
+    assert_contains_inorder!(read_to_string(&trace_path)?, [
+        "stores_app: Loaded table. kind: Bom { format: Standard }, source: '",
+    ]);
+
+    let output = table(&trace_path, &[
+        "--kind",
+        "bom",
+        "--source",
+        bom_path.to_str().unwrap(),
+        "list",
+    ])?;
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("the following required arguments were not provided") && stderr.contains("--bom-format"),
+        "{}",
+        stderr
+    );
 
     Ok(())
 }
@@ -110,6 +164,8 @@ fn a_data_source_that_does_not_exist_fails() -> Result<(), anyhow::Error> {
     let output = table(&trace_path, &[
         "--kind",
         "bom",
+        "--bom-format",
+        "standard",
         "--source",
         bom_path.to_str().unwrap(),
         "list",
@@ -301,14 +357,21 @@ fn a_change_that_is_refused_fails_and_leaves_the_file() -> Result<(), anyhow::Er
         &["add", "--eda", "diptrace", "--manufacturer", "MFR1", "--mpn", "MPN1"][..],
         &["remove", "--row", "0"][..],
     ] {
-        let mut all_args = vec!["--kind", "bom", "--source", bom_path.to_str().unwrap()];
+        let mut all_args = vec![
+            "--kind",
+            "bom",
+            "--bom-format",
+            "jlc-pcba",
+            "--source",
+            bom_path.to_str().unwrap(),
+        ];
         all_args.extend_from_slice(args);
         let output = table(&trace_path, &all_args)?;
 
         assert!(!output.status.success(), "{:?}", args);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.contains("The table can't be changed. kind: Bom, source: '"),
+            stderr.contains("The table can't be changed. kind: Bom { format: JlcPcba }, source: '"),
             "{:?}: {}",
             args,
             stderr
@@ -494,6 +557,8 @@ fn adding_columns_that_can_not_be_added_fails() -> Result<(), anyhow::Error> {
     let output = table(&trace_path, &[
         "--kind",
         "bom",
+        "--bom-format",
+        "jlc-pcba",
         "--source",
         bom_path.to_str().unwrap(),
         "add-columns",
@@ -504,7 +569,7 @@ fn adding_columns_that_can_not_be_added_fails() -> Result<(), anyhow::Error> {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("The table can't be changed. kind: Bom, source: '"),
+        stderr.contains("The table can't be changed. kind: Bom { format: JlcPcba }, source: '"),
         "{}",
         stderr
     );

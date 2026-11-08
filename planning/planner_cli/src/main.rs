@@ -128,7 +128,7 @@ fn run_table(table_args: &TableCommandArgs) -> anyhow::Result<()> {
     let core: crux_core::Core<Stores> = crux_core::Core::new();
     let kind = table_args
         .kind
-        .build(table_args.eda_tool.as_ref())
+        .build(table_args.eda_tool.as_ref(), table_args.bom_format)
         .map_err(|error| anyhow!(error))?;
     let source = table_args.source.clone();
 

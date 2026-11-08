@@ -100,12 +100,15 @@ fn configure_sets_only_the_options_given() -> Result<(), anyhow::Error> {
         "TP1,TP2",
         "--ref-des-no-place-list",
         "R1",
+        "--bom-format",
+        "jlc-pcba",
     ])?;
 
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let configured: serde_json::Value = serde_json::from_str(&read_to_string(folder.join(file))?)?;
     assert_eq!(configured["variant_name"], "Variant_1");
     assert_eq!(configured["eda_tool"], "KiCad");
+    assert_eq!(configured["bom_format"], "JlcPcba");
     assert_eq!(configured["placements"], "placements.csv");
     assert_eq!(configured["parts"], outside.to_str().unwrap());
     assert_eq!(
@@ -118,7 +121,7 @@ fn configure_sets_only_the_options_given() -> Result<(), anyhow::Error> {
     assert_contains_inorder!(trace(folder)?, [
         "variantbuilder_app: Received event. event: Configure {",
         "variantbuilder_app: Configured variant builder. path: '",
-        "change_count: 7",
+        "change_count: 8",
     ]);
 
     let output = run(folder, &[
@@ -137,6 +140,8 @@ fn configure_sets_only_the_options_given() -> Result<(), anyhow::Error> {
     assert_eq!(configured["placements"], "placements.csv");
     assert_eq!(configured["parts"], serde_json::Value::Null);
     assert_eq!(configured["ref_des_exclusion_list"], serde_json::json!([]));
+    // not cleared, as it always has a format.
+    assert_eq!(configured["bom_format"], "JlcPcba");
 
     Ok(())
 }

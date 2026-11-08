@@ -13,7 +13,8 @@ file as it was, unless `--overwrite` is given, which replaces it.
 **VARBCLI-2 — `configure`.** *Confirmed.* `variantbuilder_cli configure --file <FILE>` MUST configure a variant builder
 (`VARB-4`), changing only the options given: `--eda`, `--placements`, `--parts`, `--part-mappings`,
 `--global-substitutions`, `--design-substitutions`, `--load-out`, `--assembly-rules`, `--ref-des-list`,
-`--ref-des-exclusion-list`, `--ref-des-no-place-list`, `--output` and `--output-bom`. A list given with no values MUST
+`--ref-des-exclusion-list`, `--ref-des-no-place-list`, `--output`, `--output-bom` and `--bom-format`, which is
+`standard` or `jlc-pcba` (`VARB-10`). A list given with no values MUST
 clear it, and `--clear <OPTION>,...` MUST clear each option named that isn't a list. A relative path is relative to the
 folder the CLI is run in, as for any command, so the CLI MUST make it relative to the variant builder's folder
 (`VARB-1`), or absolute if it's outside it. If the core refuses, the CLI MUST fail with its error.
@@ -41,7 +42,8 @@ its error.
   `--overwrite`, logging "`variantbuilder_app: Event failed. error: ExistsAlready {`", and replaces it with it
   (`VARBCLI-1`), that `create` sets the options given, and names the design after its placements' file
   (`VARBCLI-1`), that `configure` changes only the options given, with paths relative to the variant builder's folder,
-  or absolute outside it, and clears a list given with no values and the options named by `--clear`, and that a
+  or absolute outside it, and clears a list given with no values and the options named by `--clear`, that
+  `--bom-format jlc-pcba` sets the format, and building then writes a JLC PCBA BOM (`VARB-10`), and that a
   variant builder that doesn't exist isn't configured (`VARBCLI-2`), that `build` names what an incomplete variant
   builder is missing, and reads no data source (`VARBCLI-3`), and that `create-assembly-rules` writes a file with no
   rules, sets the variant builder's to it, logging

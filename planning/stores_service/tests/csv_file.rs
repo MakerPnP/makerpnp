@@ -7,7 +7,7 @@ use std::path::Path;
 
 use futures::executor::block_on;
 use stores_protocol::{
-    AddColumnsError, ColumnPosition, ColumnRef, EdaTool, FieldChange, FieldPattern, FieldValue, Part, Parts,
+    AddColumnsError, BomFormat, ColumnPosition, ColumnRef, EdaTool, FieldChange, FieldPattern, FieldValue, Part, Parts,
     PartsSource, PartsViewItem, PartsWriteError, Pattern, RefDes, Revision, RowKey, RowOrdering, RowRef, RowsChange,
     Source, StoresOperation, StoresOutput, Table, TableKind, TableRecords,
 };
@@ -411,10 +411,10 @@ fn reads_assembly_rules_and_placements() {
     ])]);
 }
 
-/// `STORE-17`, a BOM is written without headers, as JLCPCB's are, so every row is read, by the order of its values,
-/// with its designators, and the comment last.
+/// `STORE-17`, a BOM in the JLC PCBA format is written without headers, as JLCPCB's are, so every row is read, by the
+/// order of its values, with its designators, and the comment last.
 #[test]
-fn reads_a_bom_without_headers_with_the_comment_last() {
+fn reads_a_jlc_pcba_bom_without_headers_with_the_comment_last() {
     let folder = tempfile::tempdir().unwrap();
     let source = csv_file(
         folder.path(),
@@ -422,10 +422,15 @@ fn reads_a_bom_without_headers_with_the_comment_last() {
         "\"MPN1 (MFR1)\",\"R1, R2\",\"RES_0402\",\"C1234\",\"2\"\n\"MPN2 (MFR2)\",\"C1\",\"CAP_0402\",\"\",\"1\"\n",
     );
 
-    let table = table_of(TableKind::Bom, &source);
+    let table = table_of(
+        TableKind::Bom {
+            format: BomFormat::JlcPcba,
+        },
+        &source,
+    );
 
-    let Table::Bom(items) = &table else {
-        panic!("a BOM");
+    let Table::JlcPcbaBom(items) = &table else {
+        panic!("a JLC PCBA BOM");
     };
     assert_eq!(items[0].designators, vec![
         RefDes::from("R1".to_string()),
@@ -440,6 +445,39 @@ fn reads_a_bom_without_headers_with_the_comment_last() {
         strings(&["R1, R2", "RES_0402", "C1234", "2", "MPN1 (MFR1)"]),
         strings(&["C1", "CAP_0402", "", "1", "MPN2 (MFR2)"]),
     ]);
+}
+
+/// `STORE-17`, `VARB-10`, a BOM in the standard format is read by its headers, each row's designators, part and
+/// quantity.
+#[test]
+fn reads_a_standard_bom_by_its_headers() {
+    let folder = tempfile::tempdir().unwrap();
+    let source = csv_file(
+        folder.path(),
+        "bom.csv",
+        "\"RefDesSet\",\"Manufacturer\",\"Mpn\",\"Quantity\"\n\"R1, R2\",\"MFR1\",\"MPN1\",\"2\"\n",
+    );
+
+    let table = table_of(
+        TableKind::Bom {
+            format: BomFormat::Standard,
+        },
+        &source,
+    );
+
+    let Table::StandardBom(items) = &table else {
+        panic!("a standard BOM");
+    };
+    assert_eq!(items[0].designators, vec![
+        RefDes::from("R1".to_string()),
+        RefDes::from("R2".to_string())
+    ]);
+    assert_eq!(items[0].part, Part::new("MFR1".to_string(), "MPN1".to_string()));
+    assert_eq!(
+        names(&table),
+        strings(&["RefDesSet", "Manufacturer", "Mpn", "Quantity"])
+    );
+    assert_eq!(rows(&table), vec![strings(&["R1, R2", "MFR1", "MPN1", "2"])]);
 }
 
 /// `STORE-17`, EDA placements are read in the EDA tool's format, with the fixed columns, then each field's name.
@@ -475,7 +513,15 @@ fn a_table_whose_file_does_not_exist_is_none() {
     let folder = tempfile::tempdir().unwrap();
     let source = Source::File(folder.path().join("bom.csv"));
 
-    assert_eq!(read_table(TableKind::Bom, &source), Ok(None));
+    assert_eq!(
+        read_table(
+            TableKind::Bom {
+                format: BomFormat::Standard
+            },
+            &source
+        ),
+        Ok(None)
+    );
 }
 
 /// `STORE-1`
@@ -830,9 +876,14 @@ fn reads_part_mappings_keys_references_and_ordering() {
 
     // a table that can't be changed has no references, and its rows can't be moved.
     let bom = csv_file(folder.path(), "bom.csv", "\"330R\",\"R1\",\"RES_0402\",\"\",\"1\"\n");
-    let records = read_table(TableKind::Bom, &bom)
-        .unwrap()
-        .expect("a table");
+    let records = read_table(
+        TableKind::Bom {
+            format: BomFormat::JlcPcba,
+        },
+        &bom,
+    )
+    .unwrap()
+    .expect("a table");
     assert!(records
         .columns
         .iter()

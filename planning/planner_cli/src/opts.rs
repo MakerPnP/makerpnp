@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use clap_verbosity_flag::{InfoLevel, Verbosity};
 use cli::args::{
-    AddOrRemoveOperationArg, EdaToolArg, PcbSideArg, PlacementOperationArg, SetOrClearOperationArg, TaskActionArg,
-    TaskKindArg,
+    AddOrRemoveOperationArg, BomFormatArg, EdaToolArg, PcbSideArg, PlacementOperationArg, SetOrClearOperationArg,
+    TaskActionArg, TaskKindArg,
 };
 use cli::parsers::{dimensions_decimal_parser, vector2_decimal_parser};
 use nalgebra::Vector2;
@@ -75,6 +75,10 @@ pub(crate) struct TableCommandArgs {
     /// The EDA tool whose placements the data source has, for 'eda-placements'
     #[arg(long, value_name = "EDA_TOOL", required_if_eq("kind", "eda-placements"))]
     pub(crate) eda_tool: Option<EdaToolArg>,
+
+    /// The BOM's format, for 'bom'
+    #[arg(long, value_name = "FORMAT", required_if_eq("kind", "bom"))]
+    pub(crate) bom_format: Option<BomFormatArg>,
 
     /// The data source, a CSV file, e.g. 'bom.csv'
     #[arg(long, value_name = "SOURCE")]
@@ -290,8 +294,12 @@ pub(crate) enum TableKindArg {
 }
 
 impl TableKindArg {
-    /// The kind of table, with the EDA tool, which only EDA placements have.
-    pub(crate) fn build(&self, eda_tool: Option<&EdaToolArg>) -> Result<TableKind, String> {
+    /// The kind of table, with the EDA tool, which only EDA placements have, and the format, which only a BOM has.
+    pub(crate) fn build(
+        &self,
+        eda_tool: Option<&EdaToolArg>,
+        bom_format: Option<BomFormatArg>,
+    ) -> Result<TableKind, String> {
         Ok(match self {
             TableKindArg::EdaPlacements => TableKind::EdaPlacements {
                 eda_tool: eda_tool
@@ -303,7 +311,11 @@ impl TableKindArg {
             TableKindArg::AssemblyRules => TableKind::AssemblyRules,
             TableKindArg::Parts => TableKind::Parts,
             TableKindArg::Placements => TableKind::Placements,
-            TableKindArg::Bom => TableKind::Bom,
+            TableKindArg::Bom => TableKind::Bom {
+                format: bom_format
+                    .ok_or_else(|| "'--bom-format' is required for 'bom'".to_string())?
+                    .build(),
+            },
         })
     }
 }

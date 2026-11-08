@@ -26,6 +26,7 @@ GUI shows them in (`VBGUI-2`):
 | `ref_des_no_place_list` | The ref-des in the variant that aren't placed, such as do-not-fit parts. | None |
 | `output_placements` | The variant's placements file. | None, see `VARB-5` |
 | `output_bom` | The variant's BOM file. | None, see `VARB-5` |
+| `bom_format` | The BOM's format: `Standard` or `JlcPcba` (`VARB-10`). | `Standard` |
 
 A field that's left out of the file MUST be read as it is when it's new, so the file can be written by hand. A data
 source or output is a path, and a relative path MUST be relative to the variant builder's folder, so the folder can be
@@ -96,6 +97,20 @@ data source, relative to the variant builder's folder, unless it's absolute (`VA
 work them out. *Observed*: they're `VariantBuilderFile::outputs` and `source_path`, worked out from the paths alone,
 reading no file, and building uses them.
 
+**VARB-10 — The BOM's format.** *Confirmed.* Building MUST write the BOM in the variant builder's format
+(`bom_format`, `VARB-1`), a row for each part the variant's placements are mapped to, in the order of the parts'
+manufacturers and MPNs, each with the ref-des of its placements, in order, joined by "`, `", and how many there are,
+placements mapped to no part being left out. A file with no format, such as one written before there were formats, is
+read as `Standard`, as a new one's is, so its BOM, written in the JLC PCBA format before, is written in the standard
+one until `JlcPcba` is chosen.
+
+| Format | The GUI's name | What |
+|---|---|---|
+| `Standard` | "`Standard`" | With headers, "`RefDesSet`", "`Manufacturer`", "`Mpn`" and "`Quantity`". |
+| `JlcPcba` | "`JLC PCBA`" | For JLCPCB's assembly service: without headers, the comment, "`<MPN> (<Manufacturer>)`", the designators, the footprint, the DipTrace placement's "`name`", or "`UNKNOWN`" for another EDA tool's, the JLCPCB part, the part's "`LCSC`" value, if it has one, and the quantity. |
+
+Every value MUST be quoted, as the variant's placements' are.
+
 ## Acceptance criteria
 
 - `planning/variantbuilder_app/tests/variant_builders.rs`, with no files, answers the operations the core asks for, and
@@ -118,7 +133,9 @@ reading no file, and building uses them.
   - creating assembly rules writes a file with none, and sets the variant builder's to it, and that an existing file
     isn't replaced, and nothing is written for a variant builder that doesn't exist (`VARB-8`);
   - the outputs are those set, relative to the file's folder, or else named after the variant builder, in its folder,
-    and a data source's path is relative to the file's folder (`VARB-9`).
+    and a data source's path is relative to the file's folder (`VARB-9`);
+  - building writes the BOM in the standard format, by default, and in the JLC PCBA format when it's chosen, a file
+    with no format being read as `Standard` (`VARB-1`, `VARB-10`).
 - The CLI's tests check the core logs "`variantbuilder_app: Received event. event: Create {`",
   "`variantbuilder_app: Created variant builder. path: '`", "`variantbuilder_app: Received event. event: Build {`",
   "`variantbuilder_app::variant_builders: Building variant. path: '`" and "`variantbuilder_app: Built variant. path: '`", in order

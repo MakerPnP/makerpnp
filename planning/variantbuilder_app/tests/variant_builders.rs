@@ -5,10 +5,10 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use common::{revision, shell_with_a_design, source, Shell, BOM, PLACEMENTS};
+use common::{revision, shell_with_a_design, source, Shell, BOM, JLC_PCBA_BOM, PLACEMENTS};
 use variantbuilder_app::variant_builders::{source_path, Outputs, SubstitutionsSource, NEW_ASSEMBLY_RULES};
 use variantbuilder_app::{
-    EdaTool, Event, NewVariantBuilder, VariantBuilderChange, VariantBuilderFile, VariantBuilderStatus,
+    BomFormat, EdaTool, Event, NewVariantBuilder, VariantBuilderChange, VariantBuilderFile, VariantBuilderStatus,
     VariantBuilderView,
 };
 
@@ -30,7 +30,8 @@ const NEW: &str = r#"{
     "ref_des_exclusion_list": [],
     "ref_des_no_place_list": [],
     "output_placements": null,
-    "output_bom": null
+    "output_bom": null,
+    "bom_format": "Standard"
 }"#;
 
 fn path() -> PathBuf {
@@ -514,6 +515,35 @@ fn building_writes_the_outputs_set_relative_to_the_files_folder() {
     assert_eq!(shell.error(), None);
     assert_eq!(shell.documents[&Path::new("in").join("out/placements.csv")], PLACEMENTS);
     assert_eq!(shell.documents[&Path::new("in").join("out/bom.csv")], BOM);
+}
+
+/// `VARB-10`, the BOM is written in the format chosen, by a change, JLC PCBA's without headers.
+#[test]
+fn building_writes_the_bom_in_the_format_chosen() {
+    let mut shell = shell_with_a_design();
+    given(&mut shell, &complete());
+    shell.process(configure(vec![VariantBuilderChange::BomFormat(BomFormat::JlcPcba)]));
+    assert_eq!(shell.error(), None);
+
+    shell.process(build());
+
+    assert_eq!(shell.error(), None);
+    assert_eq!(shell.documents[&Path::new("in").join("job1_bom.csv")], JLC_PCBA_BOM);
+}
+
+/// `VARB-1`, `VARB-10`, a file with no format, written before there were formats, is read as `Standard`, as a new one's
+/// is.
+#[test]
+fn a_file_with_no_bom_format_is_read_as_standard() {
+    let mut shell = Shell::default();
+    shell
+        .documents
+        .insert(path(), "{}".to_string());
+
+    shell.process(open());
+
+    assert_eq!(shell.error(), None);
+    assert_eq!(view(&shell).map(|view| view.file.bom_format), Some(BomFormat::Standard));
 }
 
 /// `VARB-9`, the outputs are where they're written: those set, relative to the file's folder, or else named after the

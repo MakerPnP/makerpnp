@@ -61,17 +61,17 @@ pub enum SelectedRow {
 impl SelectedRow {
     /// The row's selection, if the table's rows can be located.
     fn of_row(view: &TableView, row: usize) -> Option<Self> {
-        match &view.table {
-            Table::Bom(items) => Some(SelectedRow::BomItem {
-                designators: items
-                    .get(row)?
-                    .designators
-                    .iter()
-                    .map(|ref_des| ref_des.to_string())
-                    .collect(),
-            }),
-            _ => PlacementToLocate::of_row(view, row).map(SelectedRow::Placement),
-        }
+        let designators = match &view.table {
+            Table::StandardBom(items) => &items.get(row)?.designators,
+            Table::JlcPcbaBom(items) => &items.get(row)?.designators,
+            _ => return PlacementToLocate::of_row(view, row).map(SelectedRow::Placement),
+        };
+        Some(SelectedRow::BomItem {
+            designators: designators
+                .iter()
+                .map(|ref_des| ref_des.to_string())
+                .collect(),
+        })
     }
 }
 

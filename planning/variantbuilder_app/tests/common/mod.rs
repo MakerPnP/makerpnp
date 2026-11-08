@@ -209,5 +209,9 @@ pub fn shell_with_a_design() -> Shell {
 pub const PLACEMENTS: &str = "\"RefDes\",\"Manufacturer\",\"Mpn\",\"Place\",\"PcbSide\",\"X\",\"Y\",\"Rotation\"\n\
                               \"R1\",\"MFR1\",\"MPN1\",\"true\",\"Top\",\"10\",\"20\",\"90\"\n";
 
-/// The BOM file the design's variant has.
-pub const BOM: &str = "\"MPN1 (MFR1)\",\"R1\",\"RES_0402\",\"C1\",\"1\"\n";
+/// The BOM file the design's variant has, in the standard format, the default (`VARB-10`).
+pub const BOM: &str = "\"RefDesSet\",\"Manufacturer\",\"Mpn\",\"Quantity\"\n\
+                       \"R1\",\"MFR1\",\"MPN1\",\"1\"\n";
+
+/// The BOM file the design's variant has, in the JLC PCBA format, without headers (`VARB-10`).
+pub const JLC_PCBA_BOM: &str = "\"MPN1 (MFR1)\",\"R1\",\"RES_0402\",\"C1\",\"1\"\n";

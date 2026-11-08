@@ -2290,7 +2290,7 @@ mod tests {
         assert!(view_column(&rules, 4).is_none());
 
         let bom = TableView {
-            table: Table::Bom(vec![]),
+            table: Table::StandardBom(vec![]),
             ..mappings.clone()
         };
         assert_eq!(view_column(&bom, 0), bom.columns.first());

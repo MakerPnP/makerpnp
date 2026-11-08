@@ -1317,29 +1317,24 @@ fn the_bom_is_shown_once_the_variant_is_built() {
     app.wait_for_text("Built.");
 
     app.click_tab("BOM");
-    app.wait_for_text("Designator");
-    app.wait_for_text("MPN1 (MFR1)");
+    // `VARB-10`, in the standard format, the default.
+    app.wait_for_text("RefDesSet");
+    app.wait_for_text("MPN1");
     app.wait_for_text("R1");
     app.wait_until_no_text_contains("Data source not found.");
-    // the comment is the last column (`VBGUI-11`).
-    let headers =
-        ["Designator", "Footprint", "JLCPCB Part", "Quantity", "Comment"].map(|header| app.text_position(header).x);
+    let headers = ["RefDesSet", "Manufacturer", "Mpn", "Quantity"].map(|header| app.text_position(header).x);
     assert!(headers.is_sorted(), "{headers:?}");
 
     app.wait_for_logs_in_order(&[
         "planner_gui_egui::ui_app::app_tabs::variant_builder: VariantBuilderTab command. command: ShowPanel(BuildOutput)",
         "planner_gui_egui::ui_app::app_tabs::variant_builder: VariantBuilderTab command. command: ShowPanel(Output(Bom))",
-        "stores_app: Received event. event: OpenTable { kind: Bom, source: ",
+        "stores_app: Received event. event: OpenTable { kind: Bom { format: Standard }, source: ",
         "stores_app: Event failed. error: DataSourceNotFound {",
         "planner_gui_egui::ui_app::app_tabs::variant_builder: VariantBuilderTab command. command: BuildClicked",
         "variantbuilder_app: Built variant. path: '",
-        "stores_app: Received event. event: TableSourceChanged { kind: Bom, ",
-        "stores_app: Loaded table. kind: Bom, source: '",
+        "stores_app: Received event. event: TableSourceChanged { kind: Bom { format: Standard }, ",
+        "stores_app: Loaded table. kind: Bom { format: Standard }, source: '",
     ]);
-
-    // `FORM-15`, a footprint's column is as wide as an EDA tool's field, wider than a quantity's.
-    let [footprint, jlcpcb_part, quantity, comment] = headers[1..].try_into().unwrap();
-    assert!(jlcpcb_part - footprint > comment - quantity, "{headers:?}");
 
     // and the variant's placements', a coordinate's narrower than a manufacturer's.
     app.double_click_text("Variant placements");
@@ -1686,7 +1681,7 @@ fn a_selected_bom_items_placements_are_marked_on_both_sides() {
     app.double_click_text("BOM");
     app.wait_for_tab("BOM");
     app.wait_for_text("R1, R2");
-    app.click_data_table_cell("R1, R2", "Designator");
+    app.click_data_table_cell("R1, R2", "RefDesSet");
 
     app.wait_for_logs_in_order(&[
         "Locate design components. design: 'design_a', ref_des: ['R1', 'R2']",

@@ -12,11 +12,11 @@ use notify::event::ModifyKind;
 use notify::{EventKind, RecursiveMode, Watcher};
 use sha2::{Digest, Sha256};
 use stores_protocol::{
-    quoted_list, AddColumnsError, AssemblyRulesViewItem, BomViewItem, ColumnPosition, ColumnRef, ColumnValue,
-    EdaPlacementsViewItem, EdaSubstitutionRuleTransformItem, EdaTool, FieldPattern, FieldValue, Part,
-    PartMappingsViewItem, Parts, PartsSource, PartsViewItem, PartsWriteError, Pattern, PlacementsViewItem, Records,
-    RecordsKind, RecordsOf, RefDes, Revision, RowOrdering, RowRef, RowsChange, Source, StoresOutput,
-    SubstitutionsViewItem, Table, TableColumn, TableKind, TableRecords,
+    quoted_list, AddColumnsError, AssemblyRulesViewItem, BomFormat, ColumnPosition, ColumnRef, ColumnValue,
+    EdaPlacementsViewItem, EdaSubstitutionRuleTransformItem, EdaTool, FieldPattern, FieldValue, JlcPcbaBomViewItem,
+    Part, PartMappingsViewItem, Parts, PartsSource, PartsViewItem, PartsWriteError, Pattern, PlacementsViewItem,
+    Records, RecordsKind, RecordsOf, RefDes, Revision, RowOrdering, RowRef, RowsChange, Source, StandardBomViewItem,
+    StoresOutput, SubstitutionsViewItem, Table, TableColumn, TableKind, TableRecords,
 };
 use tracing::{info, warn};
 
@@ -359,18 +359,26 @@ pub fn read_table_of(kind: TableKind, contents: &[u8]) -> anyhow::Result<Table> 
                 })
                 .collect(),
         ),
-        TableKind::Bom => Table::Bom(
+        // `VARB-10`, by its headers.
+        TableKind::Bom {
+            format: BomFormat::Standard,
+        } => Table::StandardBom(
+            stores::bom::read_standard_bom(contents)?
+                .into_iter()
+                .map(|record| StandardBomViewItem {
+                    designators: designators(&record.ref_des_set),
+                    part: Part::new(record.manufacturer, record.mpn),
+                    quantity: record.quantity,
+                })
+                .collect(),
+        ),
+        TableKind::Bom {
+            format: BomFormat::JlcPcba,
+        } => Table::JlcPcbaBom(
             stores::bom::read_jlcpcb_bom(contents)?
                 .into_iter()
-                .map(|record| BomViewItem {
-                    // as the Variant Builder joins them.
-                    designators: record
-                        .designator
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|ref_des| !ref_des.is_empty())
-                        .map(|ref_des| RefDes::from(ref_des.to_string()))
-                        .collect(),
+                .map(|record| JlcPcbaBomViewItem {
+                    designators: designators(&record.designator),
                     footprint: record.footprint,
                     jlcpcb_part: record
                         .jlcpcb_part
@@ -381,6 +389,16 @@ pub fn read_table_of(kind: TableKind, contents: &[u8]) -> anyhow::Result<Table> 
                 .collect(),
         ),
     })
+}
+
+/// A BOM item's designators, split as the Variant Builder joins them.
+fn designators(joined: &str) -> Vec<RefDes> {
+    joined
+        .split(',')
+        .map(str::trim)
+        .filter(|ref_des| !ref_des.is_empty())
+        .map(|ref_des| RefDes::from(ref_des.to_string()))
+        .collect()
 }
 
 /// The row's EDA tool, from its `Eda` value.
@@ -499,7 +517,9 @@ fn table_name(kind: TableKind) -> &'static str {
         TableKind::AssemblyRules => "assembly rules",
         TableKind::Parts => "parts",
         TableKind::Placements => "placements",
-        TableKind::Bom => "bom",
+        TableKind::Bom {
+            ..
+        } => "bom",
     }
 }
 

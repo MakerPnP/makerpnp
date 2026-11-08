@@ -264,10 +264,12 @@ are `PartsViewItem`s, as a parts view's are (`STORE-2`), their columns "`Manufac
 of the parts' other values, named as its header, in the file's order, so they're there even with no rows, their
 references the file's headers, as they're written, and a file without "`Manufacturer`" or "`Mpn`" is refused, saying
 which, as `STORE-3` says. The parts view (`STORE-2`, `STORE-15`) stays, for `planner_cli parts` (`STORE-16`); a front
-end changing parts where they're shown uses the table. A BOM is
-written without headers, as JLCPCB's are, so every row is read, by
-the order of its values, with the columns "`Designator`", "`Footprint`", "`JLCPCB Part`", "`Quantity`" and
-"`Comment`", its designators joined by "`, `", and a quantity as a number. Part mappings' columns are "`Eda`", each
+end changing parts where they're shown uses the table. A BOM is read in its format, which its kind says, as the
+variant builder's says (`VARB-10`): a standard BOM by its headers, with the columns "`RefDesSet`", "`Manufacturer`",
+"`Mpn`" and "`Quantity`", each row's designators, part and quantity, and a JLC PCBA BOM, written without headers, as
+JLCPCB's are, so every row is read, by the order of its values, with the columns "`Designator`", "`Footprint`",
+"`JLCPCB Part`", "`Quantity`" and "`Comment`", each with its designators joined by "`, `", and a quantity as a number.
+`planner_cli table --kind bom` MUST be given the format, with `--bom-format standard` or `jlc-pcba`. Part mappings' columns are "`Eda`", each
 field's, such as "`Name`" and "`Value`", "`Manufacturer`" and "`Mpn`", and substitutions' "`Eda`", each field's
 pattern's and value's, such as "`NamePattern`" and "`Name`", and "`Comment`". It reads EDA placements as the Variant
 Builder reads them, with the columns "`RefDes`", "`Place`", "`Side`", "`X`", "`Y`", "`Rotation`", then each field's
@@ -446,19 +448,20 @@ assembly rules' and parts' only named.
   parsed, and one that isn't, kept, reads part mappings with a pattern for each field of every EDA tool the file has a
   column for, in the EDA tools' order, whatever the columns' order and the row's tool, refuses part mappings whose EDA
   tool isn't known, reads substitutions, with their
-  comment last, assembly rules, a variant's placements, a BOM without headers, with its designators, and its comment
-  last, and EDA placements, checking each table's columns and values, in order, and checks a file that doesn't exist is
+  comment last, assembly rules, a variant's placements, a JLC PCBA BOM without headers, with its designators, and its
+  comment last, a standard BOM by its headers, with its designators and part (`VARB-10`), and EDA placements, checking each table's columns and values, in order, and checks a file that doesn't exist is
   none (`STORE-17`).
 - `common/criteria`'s tests check a value between "`/`"s is a regular expression, one that
   isn't valid says why, any other value is matched exactly, a lone "`/`" is an empty expression, as it was, and a
   pattern is serialized as the data source has it, and parsed again (`STORE-17`).
-- `planning/planner_cli/tests/tables.rs` lists a BOM, without headers, with JLCPCB's columns, the comment last, and EDA
-  placements, checks
+- `planning/planner_cli/tests/tables.rs` lists a JLC PCBA BOM, without headers, with JLCPCB's columns, the comment
+  last, a standard BOM, with its headers, and EDA placements, checks
   the output, and checks
   "`stores_app: Received event. event: OpenTable {`",
   "`stores_service: Performing stores operation. operation: ReadTable {`" and
-  "`stores_app: Loaded table. kind: Bom, source: '`" are logged, in order, with no "`Event failed.`", and that a file
-  that doesn't exist fails, saying so (`STORE-18`).
+  "`stores_app: Loaded table. kind: Bom { format: JlcPcba }, source: '`" are logged, in order, with no
+  "`Event failed.`", that a BOM isn't listed without `--bom-format`, and that a file that doesn't exist fails, saying so
+  (`STORE-18`).
 - `planning/stores_app/tests/tables.rs` checks a table's view has its rows' keys, its columns' references and its
   ordering, that a change to part mappings has the service update a row's changed columns only, by its key and their
   references, with their values as they were and are to be, add a row's values, remove a row, and move a row before

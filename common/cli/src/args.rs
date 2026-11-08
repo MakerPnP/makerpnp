@@ -4,6 +4,7 @@ use planning::actions::{AddOrRemoveAction, SetOrClearAction};
 use planning::placement::{PlacementOperation, PlacementSortingMode};
 use planning::process::{TaskAction, TaskKind};
 use pnp::pcb::PcbSide;
+use stores_protocol::BomFormat;
 use util::sorting::SortOrder;
 
 /// Args decouple of CLI arg handling requirements from the internal data structures
@@ -121,6 +122,25 @@ impl EdaToolArg {
             EdaToolArg::DipTrace => EdaTool::DipTrace,
             EdaToolArg::KiCad => EdaTool::KiCad,
             EdaToolArg::EasyEda => EdaTool::EasyEda,
+        }
+    }
+}
+
+/// A variant's BOM's format (`VARB-10`).
+#[derive(Clone, Copy, Debug)]
+#[derive(ValueEnum)]
+pub enum BomFormatArg {
+    #[value(name("standard"))]
+    Standard,
+    #[value(name("jlc-pcba"))]
+    JlcPcba,
+}
+
+impl BomFormatArg {
+    pub fn build(&self) -> BomFormat {
+        match self {
+            BomFormatArg::Standard => BomFormat::Standard,
+            BomFormatArg::JlcPcba => BomFormat::JlcPcba,
         }
     }
 }

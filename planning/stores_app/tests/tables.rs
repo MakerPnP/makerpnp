@@ -8,22 +8,22 @@ use std::path::PathBuf;
 
 use crux_core::Core;
 use stores_app::{
-    AddColumnsError, AssemblyRule, AssemblyRulesViewItem, BomViewItem, Cell, ColumnPosition, ColumnRef, ColumnValue,
+    AddColumnsError, AssemblyRule, AssemblyRulesViewItem, BomFormat, Cell, ColumnPosition, ColumnRef, ColumnValue,
     ColumnsToAdd, EdaSubstitutionRuleTransformItem, EdaTool, Effect, Event, FieldChange, FieldPattern, FieldValue,
-    Part, PartMappingsViewItem, PartsViewItem, PartsWriteError, Pattern, RefDes, Revision, RowKey, RowOrdering, RowRef,
-    RowsChange, Source, Stores, StoresOperation, StoresOutput, SubstitutionsViewItem, Table, TableChange, TableKind,
-    TableRecords, TableRow, TableView, TableViewRendererOperation,
+    JlcPcbaBomViewItem, Part, PartMappingsViewItem, PartsViewItem, PartsWriteError, Pattern, RefDes, Revision, RowKey,
+    RowOrdering, RowRef, RowsChange, Source, Stores, StoresOperation, StoresOutput, SubstitutionsViewItem, Table,
+    TableChange, TableKind, TableRecords, TableRow, TableView, TableViewRendererOperation,
 };
 
 fn source(path: &str) -> Source {
     Source::File(PathBuf::from(path))
 }
 
-/// A BOM, a row for each designator and its quantity.
+/// A BOM, in the JLC PCBA format, a row for each designator and its quantity.
 fn table(rows: &[&[&str]]) -> Table {
-    Table::Bom(
+    Table::JlcPcbaBom(
         rows.iter()
-            .map(|row| BomViewItem {
+            .map(|row| JlcPcbaBomViewItem {
                 designators: row[0]
                     .split(", ")
                     .map(|ref_des| RefDes::from(ref_des.to_string()))
@@ -216,7 +216,9 @@ fn no_operations(operation: &StoresOperation) -> StoresOutput {
     panic!("unexpected operation: {:?}", operation)
 }
 
-const KIND: TableKind = TableKind::Bom;
+const KIND: TableKind = TableKind::Bom {
+    format: BomFormat::JlcPcba,
+};
 
 /// Opens the BOM, `bom.csv`, identified as `/folder/bom.csv`, with one row, and takes the operations.
 fn given_an_open_table(shell: &mut Shell) -> (Source, Source) {
@@ -358,7 +360,10 @@ fn a_refused_read_says_why_and_keeps_the_rows() {
     assert_eq!(views, vec![]);
     assert_eq!(
         error,
-        Some("Unable to load the table. kind: Bom, source: '/folder/bom.csv', cause: Missing header.".to_string())
+        Some(
+            "Unable to load the table. kind: Bom { format: JlcPcba }, source: '/folder/bom.csv', cause: Missing header."
+                .to_string()
+        )
     );
     let view_model = shell.core.view();
     let status = view_model
@@ -775,7 +780,7 @@ fn a_change_the_table_can_not_take_is_refused() {
     );
     assert_eq!(
         error,
-        Some("The table can't be changed. kind: Bom, source: '/folder/bom.csv'".to_string())
+        Some("The table can't be changed. kind: Bom { format: JlcPcba }, source: '/folder/bom.csv'".to_string())
     );
 
     // a pattern of a field whose column the data source doesn't have, such as a placement's value.
@@ -1177,7 +1182,7 @@ fn adding_columns_the_table_can_not_take_is_refused() {
     );
     assert_eq!(
         error,
-        Some("The table can't be changed. kind: Bom, source: '/folder/bom.csv'".to_string())
+        Some("The table can't be changed. kind: Bom { format: JlcPcba }, source: '/folder/bom.csv'".to_string())
     );
 
     // while a change is being made, until which the status says so.

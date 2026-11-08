@@ -142,9 +142,9 @@ an "`i`" in a circle, before the message. It has no button to dismiss it, as it 
   the width left over, the last that would, or the last column, and that a column is as wide as its text, or its
   header, if that's wider, and that a table's id, by which its widths are kept, is the same while its columns are,
   and changes when a column's default width does, or a column is added (`FORM-15`).
-- `tests/ui/variant_builders.rs` checks an EDA placements' value column is wider than its X column, a BOM's footprint
-  column wider than its quantity column, and a variant placements' manufacturer column wider than its X column
-  (`FORM-15`). Not covered yet: a project's tables, and widths kept between runs, as the tests start with none.
+- `tests/ui/variant_builders.rs` checks an EDA placements' value column is wider than its X column, and a variant
+  placements' manufacturer column wider than its X column (`FORM-15`). A JLC PCBA BOM's footprint column, wider than
+  its quantity column, isn't checked while the GUI can't choose the format (`VARB-10`). Not covered yet: a project's tables, and widths kept between runs, as the tests start with none.
 - `ui_components::errors`'s test checks a dismissed error stays dismissed while it's the same, that one with a
   different message, or in a different place, isn't, and that clearing shows it again (`FORM-13`).
 - `tests/ui/parts_sources.rs`'s `an_error_is_dismissed_until_the_user_next_does_something` opens a file without the

@@ -1074,6 +1074,7 @@ dependencies = [
  "pnp",
  "rust_decimal",
  "rust_decimal_macros",
+ "stores_protocol",
  "tracing",
  "tracing-log",
  "tracing-subscriber",

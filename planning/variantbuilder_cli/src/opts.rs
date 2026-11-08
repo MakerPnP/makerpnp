@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use clap_verbosity_flag::{InfoLevel, Verbosity};
-use cli::args::EdaToolArg;
+use cli::args::{BomFormatArg, EdaToolArg};
 use variantbuilder_app::variant_builders::stored_path;
 use variantbuilder_app::{Event, NewVariantBuilder, VariantBuilderChange};
 
@@ -120,9 +120,13 @@ pub struct ConfigureArgs {
     #[arg(long, value_name = "FILE")]
     output: Option<PathBuf>,
 
-    /// Output BOM CSV file (Currently JLCPCB format only) [default: <name>_bom.csv]
+    /// Output BOM CSV file [default: <name>_bom.csv]
     #[arg(long, value_name = "FILE")]
     output_bom: Option<PathBuf>,
+
+    /// Output BOM format
+    #[arg(long, value_name = "FORMAT")]
+    bom_format: Option<BomFormatArg>,
 
     /// List of reference designators for assembly variant (all if there are none), none to clear it
     #[arg(long, num_args = 0.., value_delimiter = ',', value_name = "REF_DES")]
@@ -212,6 +216,7 @@ impl ConfigureArgs {
             assembly_rules,
             output,
             output_bom,
+            bom_format,
             ref_des_list,
             clear,
         } = self;
@@ -233,6 +238,7 @@ impl ConfigureArgs {
             ref_des_no_place_list.map(VariantBuilderChange::RefDesNoPlaceList),
             some_path(output).map(VariantBuilderChange::OutputPlacements),
             some_path(output_bom).map(VariantBuilderChange::OutputBom),
+            bom_format.map(|format| VariantBuilderChange::BomFormat(format.build())),
         ];
 
         changes

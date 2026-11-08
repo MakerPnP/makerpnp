@@ -1352,7 +1352,13 @@ impl PanelViewer<'_> {
         }
         let (kind, path) = match output {
             Output::Placements => (TableKind::Placements, outputs.placements),
-            Output::Bom => (TableKind::Bom, outputs.bom),
+            // `VARB-10`, in the format of the file as saved, as it's built from.
+            Output::Bom => (
+                TableKind::Bom {
+                    format: view.file.bom_format,
+                },
+                outputs.bom,
+            ),
         };
         self.show_table(ui, kind, Source::File(path), None);
     }
