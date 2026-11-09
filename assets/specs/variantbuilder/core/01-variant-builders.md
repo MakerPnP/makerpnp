@@ -100,7 +100,9 @@ reading no file, and building uses them.
 **VARB-10 — The BOM's format.** *Confirmed.* Building MUST write the BOM in the variant builder's format
 (`bom_format`, `VARB-1`), a row for each part the variant's placements are mapped to, in the order of the parts'
 manufacturers and MPNs, each with the ref-des of its placements, in order, joined by "`, `", and how many there are,
-placements mapped to no part being left out. A file with no format, such as one written before there were formats, is
+placements mapped to no part being left out. Placements not placed, those in the no-place list (`ref_des_no_place_list`),
+MUST be left out too, as they aren't bought or assembled: they aren't in a row's ref-des, nor counted in its quantity,
+and a part with none placed has no row (`ISSUE-28`). A file with no format, such as one written before there were formats, is
 read as `Standard`, as a new one's is, so its BOM, written in the JLC PCBA format before, is written in the standard
 one until `JlcPcba` is chosen.
 

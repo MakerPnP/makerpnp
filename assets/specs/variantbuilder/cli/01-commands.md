@@ -45,7 +45,8 @@ its error.
   or absolute outside it, and clears a list given with no values and the options named by `--clear`, that
   `--bom-format jlc-pcba` sets the format, and building then writes a JLC PCBA BOM (`VARB-10`), and that a
   variant builder that doesn't exist isn't configured (`VARBCLI-2`), that `build` names what an incomplete variant
-  builder is missing, and reads no data source (`VARBCLI-3`), and that `create-assembly-rules` writes a file with no
+  builder is missing, and reads no data source (`VARBCLI-3`), that the BOM built leaves out the placements in the
+  no-place list, which the variant's placements keep, not placed (`VARB-10`, `ISSUE-28`), and that `create-assembly-rules` writes a file with no
   rules, sets the variant builder's to it, logging
   "`variantbuilder_app: Created assembly rules. path: 'job1.variant.json', assembly_rules: 'rules.csv'`", and refuses to
   replace a file (`VARBCLI-4`).

@@ -112,6 +112,8 @@ a data source, with nothing to keep them in step, which matters once data source
 | 15 | The BOM: its table, linked to the placements, and confirming BOM items. | |
 | 16 | Mapping results, moved from step 10e: what building did with each placement, and acting on it. | |
 | 17 | The shopping list: its table, linked to the placements and the BOM. | |
+| 18 | An "Issues" tab: each problem the variant builder's data sources and outputs have, found by their back ends, each showing its rows when clicked (`VBGUI-16`). | |
+| 19 | A "Checklist" tab: what's left to do before the variant can be assembled, such as BOM items not yet confirmed. | |
 
 ### Step 7, an event at a time
 
@@ -241,7 +243,9 @@ variant is a target, for later (`UNITASG-7`).
 | What | Status |
 |---|---|
 | 15a. The BOM's format, `Standard`, the default, with headers, or `JlcPcba`, for JLCPCB's assembly service, without: the variant builder's `bom_format`, set with `variantbuilder_cli`'s `--bom-format`, and in the GUI with "BOM format", above "Output BOM"; a BOM read as a table in its format (`VARB-10`, `STORE-17`, `VBGUI-3`, `VBGUI-12`). | Done |
-| 15b. Confirming BOM items. | To do |
+| 15b. No-place placements left out of the BOM, its designators and quantities (`ISSUE-28`). | Done |
+| 15c. Confirming BOM items, core and CLI: `bom_confirmations` in the variant builder's file, each an item's ref-des set, sorted, its manufacturer, MPN and quantity; `ConfirmBomItems` with `BomConfirmation::Confirmed` or `Unconfirmed`; building keeping only the confirmations that exactly match a new item; the core's BOM view, each item's status worked out once, as the BOM or the confirmations change; `variantbuilder_cli bom list`, `confirm` and `unconfirm`. | To do |
+| 15d. Confirming BOM items, GUI: the BOM panel's status column, green "Confirmed.", red "Unconfirmed.", a checkbox on each row, and "Confirm" and "Unconfirm", for the rows selected, disabled with none. | To do |
 
 ### Step 16, mapping results
 

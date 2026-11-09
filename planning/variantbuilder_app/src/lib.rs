@@ -702,6 +702,11 @@ fn output_bom_csv(
                 part,
                 ..
             } => {
+                // `ISSUE-28`, a placement not placed, such as a do-not-fit part, isn't bought or assembled.
+                if !eda_placement.place {
+                    continue;
+                }
+
                 let footprint = match eda_tool {
                     EdaTool::DipTrace => eda_placement
                         .fields

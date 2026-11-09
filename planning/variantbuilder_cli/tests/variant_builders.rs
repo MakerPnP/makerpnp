@@ -242,6 +242,75 @@ fn configure_says_a_variant_builder_that_does_not_exist_is_not_found() -> Result
     Ok(())
 }
 
+/// `VARBCLI-3`, `VARB-10`
+///
+/// Regression test for `ISSUE-28`: a placement in the variant builder's no-place list, such as a do-not-fit part,
+/// isn't placed, so it shouldn't be bought or assembled, but building put it in the BOM like any other placement mapped
+/// to a part, its ref-des in the item's designators and counted in its quantity, and an item whose placements were all
+/// no-place was in the BOM too. The variant's placements were right, keeping it, not placed; the BOM's items were made
+/// from every placement mapped to a part, without checking whether it's placed.
+#[test]
+fn the_bom_leaves_out_the_placements_not_placed() -> Result<(), anyhow::Error> {
+    let temp_dir = tempdir()?;
+    let folder = temp_dir.path();
+    write(folder.join("board1.csv"), indoc! {r#"
+        "RefDes","Name","Value","Side","X","Y","Rotation"
+        "R1","RES_0402","330R","Top","10","20","90"
+        "R2","RES_0402","330R","Top","30","20","90"
+        "C1","CAP_0402","100nF","Top","50","20","0"
+        "#})?;
+    write(folder.join("parts.csv"), indoc! {r#"
+        "Manufacturer","Mpn"
+        "MFR1","MPN1"
+        "MFR2","MPN2"
+        "#})?;
+    write(folder.join("part-mappings.csv"), indoc! {r#"
+        "Eda","Name","Value","Manufacturer","Mpn"
+        "DipTrace","RES_0402","330R","MFR1","MPN1"
+        "DipTrace","CAP_0402","100nF","MFR2","MPN2"
+        "#})?;
+
+    let output = run(folder, &[
+        "create",
+        "--file",
+        "job1.variant.json",
+        "--eda",
+        "diptrace",
+        "--placements",
+        "board1.csv",
+        "--parts",
+        "parts.csv",
+        "--part-mappings",
+        "part-mappings.csv",
+        "--ref-des-no-place-list",
+        "R2,C1",
+    ])?;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let output = run(folder, &["build", "--file", "job1.variant.json"])?;
+
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(read_to_string(folder.join("job1_bom.csv"))?, indoc! {r#"
+        "RefDesSet","Manufacturer","Mpn","Quantity"
+        "R1","MFR1","MPN1","1"
+        "#});
+    let placements = read_to_string(folder.join("job1_placements.csv"))?;
+    assert!(
+        placements.contains("\"R2\",\"MFR1\",\"MPN1\",\"false\""),
+        "{placements}"
+    );
+    assert!(
+        placements.contains("\"C1\",\"MFR2\",\"MPN2\",\"false\""),
+        "{placements}"
+    );
+    assert_contains_inorder!(trace(folder)?, [
+        "variantbuilder_app: Received event. event: Build {",
+        "stores_service: Performing stores operation. operation: WriteDocument {",
+        "variantbuilder_app: Built variant. path: 'job1.variant.json'",
+    ]);
+
+    Ok(())
+}
+
 /// `VARBCLI-3`, `VARB-5`
 #[test]
 fn build_names_what_a_variant_builder_is_missing() -> Result<(), anyhow::Error> {
