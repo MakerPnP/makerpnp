@@ -417,6 +417,61 @@ fn bom_items_are_listed_confirmed_and_unconfirmed() -> Result<(), anyhow::Error>
     Ok(())
 }
 
+/// Makes the file read-only, or writable, so a build can't write it, or can again.
+fn set_readonly(path: &Path, readonly: ReadOnly) -> Result<(), anyhow::Error> {
+    let mut permissions = std::fs::metadata(path)?.permissions();
+    permissions.set_readonly(readonly == ReadOnly::Yes);
+    std::fs::set_permissions(path, permissions)?;
+    Ok(())
+}
+
+#[derive(PartialEq)]
+enum ReadOnly {
+    Yes,
+    No,
+}
+
+/// `VARBCLI-5`, `VARB-13`, once a build fails, here as the BOM can't be written, the BOM's out of sync with the build,
+/// so it isn't listed, as a tool mustn't use it, and its items aren't confirmed, until a build succeeds.
+#[test]
+fn a_bom_out_of_sync_with_the_build_is_not_listed_nor_confirmed() -> Result<(), anyhow::Error> {
+    let temp_dir = tempdir()?;
+    let folder = temp_dir.path();
+    given_a_design_of_two_parts(folder, &[])?;
+    run_ok(folder, &["build", "--file", "job1.variant.json"])?;
+    let bom = folder.join("job1_bom.csv");
+    set_readonly(&bom, ReadOnly::Yes)?;
+
+    let output = run(folder, &["build", "--file", "job1.variant.json"])?;
+    assert!(!output.status.success());
+
+    let out_of_sync =
+        "BOM out of sync with the build. path: 'job1.variant.json', build_id: 2, bom_consolidation_build_id: 1";
+    let output = run(folder, &["bom", "--file", "job1.variant.json", "list"])?;
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(!output.status.success());
+    assert!(stderr.contains(out_of_sync), "{stderr}");
+    assert_eq!(String::from_utf8(output.stdout)?, "");
+
+    let output = run(folder, &[
+        "bom",
+        "--file",
+        "job1.variant.json",
+        "confirm",
+        "--ref-des",
+        "C1",
+    ])?;
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(!output.status.success());
+    assert!(stderr.contains(out_of_sync), "{stderr}");
+
+    set_readonly(&bom, ReadOnly::No)?;
+    run_ok(folder, &["build", "--file", "job1.variant.json"])?;
+    assert!(run_ok(folder, &["bom", "--file", "job1.variant.json", "list"])?.contains("\"C1\",\"MFR2\""));
+
+    Ok(())
+}
+
 /// `VARBCLI-3`, `VARB-5`
 #[test]
 fn build_names_what_a_variant_builder_is_missing() -> Result<(), anyhow::Error> {

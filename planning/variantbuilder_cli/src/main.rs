@@ -6,7 +6,7 @@ use clap::Parser;
 use cli;
 use crossbeam_channel::unbounded;
 use tracing::trace;
-use variantbuilder_app::{BomConfirmation, BomState, Effect, Event};
+use variantbuilder_app::{BomConfirmation, BomState, Effect, Event, VariantBuilderError};
 
 use crate::core::Core;
 use crate::opts::Opts;
@@ -41,6 +41,16 @@ fn bom_csv(core: &Core, path: &Path) -> anyhow::Result<String> {
         Some(BomState::NotFound {
             source,
         }) => bail!("Data source not found. source: '{}'", source),
+        // `VARB-13`, an error, so a tool doesn't use a BOM that may be partial.
+        Some(BomState::OutOfSync {
+            build_id,
+            bom_consolidation_build_id,
+            ..
+        }) => bail!(VariantBuilderError::BomOutOfSync {
+            path: path.to_path_buf(),
+            build_id,
+            bom_consolidation_build_id,
+        }),
         None => bail!("BOM not read. path: '{}'", path.display()),
     };
 

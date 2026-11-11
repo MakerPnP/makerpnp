@@ -9,7 +9,7 @@ use stores_protocol::{BomFormat, Revision, StoresOperation, StoresOutput};
 use thiserror::Error;
 use tracing::info;
 
-use crate::boms::{BomItem, RefDesSet};
+use crate::boms::{BomItem, BomSync, RefDesSet};
 use crate::{AssemblyVariant, BuildArgs, Context, Source};
 
 /// The extension of a variant builder's file, after its name.
@@ -59,6 +59,21 @@ pub struct VariantBuilderFile {
     pub bom_format: BomFormat,
     /// The BOM items the user confirmed, kept here, not in the BOM, as building writes the BOM again (`VARB-11`).
     pub bom_confirmations: BTreeSet<BomItem>,
+    /// The last build's ID, one more each build, written before its outputs, whether it succeeds or not (`VARB-13`).
+    pub build_id: u64,
+    /// The ID of the last build that succeeded, written once the confirmations are consolidated with its BOM, so the
+    /// BOM's out of sync with the build if it's not `build_id` (`VARB-13`).
+    pub bom_consolidation_build_id: u64,
+}
+
+impl VariantBuilderFile {
+    /// Whether the BOM, and the confirmations, are of the last build, which succeeded (`VARB-13`).
+    pub fn bom_sync(&self) -> BomSync {
+        match self.build_id == self.bom_consolidation_build_id {
+            true => BomSync::InSync,
+            false => BomSync::OutOfSync,
+        }
+    }
 }
 
 impl Default for VariantBuilderFile {
@@ -81,6 +96,8 @@ impl Default for VariantBuilderFile {
             output_bom: None,
             bom_format: BomFormat::default(),
             bom_confirmations: BTreeSet::new(),
+            build_id: 0,
+            bom_consolidation_build_id: 0,
         }
     }
 }
@@ -363,6 +380,16 @@ pub enum VariantBuilderError {
     BomNotFound { data_source: Source },
     #[error("BOM item not found. ref_des_set: '{ref_des_set}'")]
     BomItemNotFound { ref_des_set: RefDesSet },
+    /// The last build failed, so the BOM may be partial, or not there (`VARB-13`).
+    #[error(
+        "BOM out of sync with the build. path: '{}', build_id: {build_id}, bom_consolidation_build_id: {bom_consolidation_build_id}",
+        path.display()
+    )]
+    BomOutOfSync {
+        path: PathBuf,
+        build_id: u64,
+        bom_consolidation_build_id: u64,
+    },
     /// A JLC PCBA BOM's item's placements aren't in the variant's placements, or are of different parts (`VARB-12`).
     #[error("The BOM doesn't match the variant's placements. ref_des_set: '{ref_des_set}'")]
     BomMismatch { ref_des_set: RefDesSet },
@@ -460,14 +487,47 @@ pub(crate) async fn create_assembly_rules(
     .await
 }
 
-/// Reads a variant builder's file, and builds its variant (`VARB-5`), then keeps only the BOM confirmations that
-/// exactly match an item of the new BOM, writing the file, and giving its view, only if any was dropped (`VARB-11`).
-pub(crate) async fn build(ctx: &Context, path: &Path) -> Result<Option<VariantBuilderView>, VariantBuilderError> {
+/// A build: the variant builder's file as it was last written, if it was, and whether the build succeeded.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct Build {
+    pub view: Option<VariantBuilderView>,
+    pub result: Result<(), VariantBuilderError>,
+}
+
+/// Reads a variant builder's file, writes it with the next build's ID, then builds its variant (`VARB-5`), and, only if
+/// that succeeds, keeps only the BOM confirmations that exactly match an item of the new BOM, and writes the file again,
+/// with the consolidation's build ID, so the BOM's in sync with the build (`VARB-11`, `VARB-13`). A build that fails
+/// leaves the confirmations as they were.
+pub(crate) async fn build(ctx: &Context, path: &Path) -> Build {
+    let mut written = None;
+    let result = build_writing(ctx, path, &mut written).await;
+    Build {
+        view: written,
+        result,
+    }
+}
+
+/// Builds, keeping the file each time it's written in `written`.
+async fn build_writing(
+    ctx: &Context,
+    path: &Path,
+    written: &mut Option<VariantBuilderView>,
+) -> Result<(), VariantBuilderError> {
     let VariantBuilderView {
         mut file, ..
     } = open(ctx, path).await?;
     let args = file.build_args(path)?;
-    info!("Building variant. path: '{}'", path.display());
+    file.build_id += 1;
+    let revision = write_document(ctx, path, file.contents()?).await?;
+    *written = Some(VariantBuilderView {
+        file: file.clone(),
+        revision,
+    });
+    info!(
+        "Building variant. path: '{}', build_id: {}",
+        path.display(),
+        file.build_id
+    );
     let items: BTreeSet<BomItem> = crate::build(ctx, args)
         .await?
         .into_iter()
@@ -483,14 +543,13 @@ pub(crate) async fn build(ctx: &Context, path: &Path) -> Result<Option<VariantBu
         dropped.len()
     );
     file.bom_confirmations = kept;
-    if dropped.is_empty() {
-        return Ok(None);
-    }
+    file.bom_consolidation_build_id = file.build_id;
     let revision = write_document(ctx, path, file.contents()?).await?;
-    Ok(Some(VariantBuilderView {
+    *written = Some(VariantBuilderView {
         file,
         revision,
-    }))
+    });
+    Ok(())
 }
 
 async fn read_document(ctx: &Context, path: &Path) -> Result<Option<stores_protocol::Document>, VariantBuilderError> {

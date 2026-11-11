@@ -3,20 +3,25 @@
 
 mod common;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use common::{shell_with_a_design, source, Shell};
 use pnp::pcb::PcbSide;
 use rust_decimal_macros::dec;
 use variantbuilder_app::{
     BomConfirmation, BomFormat, BomItem, BomState, EdaTool, Event, JlcPcbaBomViewItem, Part, Placement, RecordsOf,
-    RefDes, RefDesSet, Revision, StandardBomViewItem, Table, TableRecords, VariantBuilderFile,
+    RefDes, RefDesSet, Revision, StandardBomViewItem, Table, TableRecords, VariantBuilderChange, VariantBuilderFile,
 };
 
 const PATH: &str = "in/job1.variant.json";
 
 fn path() -> PathBuf {
     PathBuf::from(PATH)
+}
+
+/// Where building writes an output, in the variant builder's folder, `in`.
+fn output(name: &str) -> PathBuf {
+    Path::new("in").join(name)
 }
 
 fn open_bom() -> Event {
@@ -195,9 +200,9 @@ fn opening_a_standard_bom_reads_its_items_and_their_statuses() {
     assert_eq!(shell.done(), vec![
         format!("read {}", path().display()),
         format!("read table Bom {{ format: Standard }} {}", source("job1_bom.csv")),
-        format!("resolve {}", source("job1_bom.csv")),
     ]);
-    assert_eq!(shell.watched(), vec![source("job1_bom.csv")]);
+    // building writes it, so it's read again then, not watched.
+    assert_eq!(shell.watched(), Vec::<variantbuilder_app::Source>::new());
 }
 
 /// `VARB-12`, a JLC PCBA BOM's comment can't be read back reliably, so each item's part is its placements'.
@@ -232,13 +237,9 @@ fn opening_a_jlc_pcba_bom_takes_each_items_part_from_the_variants_placements() {
     };
     assert_eq!(view.rows[0].item, item("R1, R2", "MFR (1)", "MPN1", 2));
     assert_eq!(
-        shell.done()[3],
+        shell.done()[2],
         format!("read Placements {}", source("job1_placements.csv"))
     );
-    assert_eq!(shell.watched(), vec![
-        source("job1_bom.csv"),
-        source("job1_placements.csv")
-    ]);
 }
 
 /// `VARB-12`
@@ -291,34 +292,49 @@ fn a_bom_not_built_is_not_found_and_is_read_once_it_is_built() {
 
     assert_eq!(shell.error(), None);
     assert_eq!(statuses(&shell), vec![("R1".to_string(), BomConfirmation::Unconfirmed)]);
-    // watched once.
-    assert_eq!(shell.watched(), vec![source("job1_bom.csv")]);
 }
 
-/// `VARB-12`, `STORE-9`, a BOM changed by anyone, such as the CLI, is read again.
+/// `VARB-12`, `VARB-4`, configuring doesn't read the BOM, which is in the format it was built in until it's built again,
+/// so the variant builder's view has the format configured, and the BOM's view the format it was read in, and a front
+/// end can tell they differ.
 #[test]
-fn a_bom_changed_is_read_again() {
+fn configuring_the_bom_format_does_not_read_the_bom_again() {
     let mut shell = Shell::default();
-    given(&mut shell, &complete(&[item("C1", "MFR2", "MPN2", 1)]));
+    given(&mut shell, &complete(&[]));
     shell.tables.insert(
         source("job1_bom.csv"),
         standard_bom("bom1", &[item("R1", "MFR1", "MPN1", 1)]),
     );
+    shell.process(Event::Open {
+        path: path(),
+    });
     shell.process(open_bom());
-    assert_eq!(statuses(&shell), vec![("R1".to_string(), BomConfirmation::Unconfirmed)]);
+    let done = shell.done().len();
 
-    shell.tables.insert(
-        source("job1_bom.csv"),
-        standard_bom("bom2", &[item("C1", "MFR2", "MPN2", 1), item("R1", "MFR1", "MPN1", 1)]),
-    );
-    shell.changed(&source("job1_bom.csv"));
+    shell.process(Event::Configure {
+        path: path(),
+        changes: vec![VariantBuilderChange::BomFormat(BomFormat::JlcPcba)],
+    });
 
     assert_eq!(shell.error(), None);
-    assert_eq!(statuses(&shell), vec![
-        ("C1".to_string(), BomConfirmation::Confirmed),
-        ("R1".to_string(), BomConfirmation::Unconfirmed),
-    ]);
-    assert_eq!(shell.watched(), vec![source("job1_bom.csv")]);
+    assert!(
+        !shell.done()[done..]
+            .iter()
+            .any(|done| done.starts_with("read table")),
+        "{:?}",
+        shell.done()
+    );
+    let view = shell.core.view();
+    assert_eq!(
+        view.variant_builders[&path()]
+            .file
+            .bom_format,
+        BomFormat::JlcPcba
+    );
+    let Some(BomState::Loaded(bom)) = view.boms.get(&path()) else {
+        panic!("not loaded")
+    };
+    assert_eq!(bom.format, BomFormat::Standard);
 }
 
 /// `VARB-11`, items are confirmed by their ref-des sets, in any order, kept sorted in the file, and unconfirmed.
@@ -426,20 +442,115 @@ fn building_keeps_only_the_confirmations_that_exactly_match_an_item_of_the_new_b
     assert_eq!(shell.done().last().unwrap(), &format!("write {}", path().display()));
 }
 
-/// `VARB-5`, `VARB-11`
+/// `VARB-5`, `VARB-13`, the build's ID is written before the outputs, and the consolidation's, the same, after them.
 #[test]
-fn building_writes_the_file_only_if_a_confirmation_was_dropped() {
+fn building_writes_the_build_id_before_the_outputs_and_the_consolidations_after() {
     let mut shell = shell_with_a_design();
     given(&mut shell, &complete(&[item("R1", "MFR1", "MPN1", 1)]));
 
     shell.process(build());
 
     assert_eq!(shell.error(), None);
+    let writes: Vec<String> = shell
+        .done()
+        .into_iter()
+        .filter(|done| done.starts_with("write"))
+        .collect();
+    assert_eq!(writes, vec![
+        format!("write {}", path().display()),
+        format!("write {}", output("job1_placements.csv").display()),
+        format!("write {}", output("job1_bom.csv").display()),
+        format!("write {}", path().display()),
+    ]);
+    let file = saved(&shell);
+    assert_eq!((file.build_id, file.bom_consolidation_build_id), (1, 1));
+    assert_eq!(file.bom_confirmations.len(), 1);
+}
+
+/// `VARB-13`, a build that fails, here as the BOM can't be written, keeps the confirmations, and the BOM's view is out
+/// of sync with the build, the core knowing it from the file it wrote, reading nothing, and confirming is refused, until
+/// a build succeeds.
+#[test]
+fn a_build_that_fails_keeps_the_confirmations_and_the_bom_is_out_of_sync() {
+    let mut shell = shell_with_a_design();
+    given(&mut shell, &complete(&[item("R1", "MFR1", "MPN1", 1)]));
+    shell.tables.insert(
+        source("job1_bom.csv"),
+        standard_bom("bom1", &[item("R1", "MFR1", "MPN1", 1)]),
+    );
+    shell.process(open_bom());
+    assert_eq!(statuses(&shell), vec![("R1".to_string(), BomConfirmation::Confirmed)]);
+    shell
+        .refused
+        .insert(output("job1_bom.csv"), "Disk full.".to_string());
+    let done = shell.done().len();
+
+    shell.process(build());
+
+    assert_eq!(shell.error(), Some("Disk full.".to_string()));
+    let file = saved(&shell);
+    assert_eq!((file.build_id, file.bom_consolidation_build_id), (1, 0));
+    assert_eq!(file.bom_confirmations.len(), 1);
+    assert_eq!(
+        bom(&shell),
+        Some(BomState::OutOfSync {
+            source: source("job1_bom.csv"),
+            build_id: 1,
+            bom_consolidation_build_id: 0,
+        })
+    );
     assert!(
-        !shell
-            .done()
-            .contains(&format!("write {}", path().display())),
+        !shell.done()[done..]
+            .iter()
+            .any(|done| done.starts_with("read table")),
         "{:?}",
         shell.done()
     );
+
+    let contents = shell.documents[&path()].clone();
+    shell.process(confirm(&["R1"], BomConfirmation::Unconfirmed));
+    assert_eq!(
+        shell.error(),
+        Some(format!(
+            "BOM out of sync with the build. path: '{}', build_id: 1, bom_consolidation_build_id: 0",
+            path().display()
+        ))
+    );
+    assert_eq!(shell.documents[&path()], contents);
+
+    shell.refused.clear();
+    shell.process(build());
+
+    assert_eq!(shell.error(), None);
+    let file = saved(&shell);
+    assert_eq!((file.build_id, file.bom_consolidation_build_id), (2, 2));
+    assert_eq!(statuses(&shell), vec![("R1".to_string(), BomConfirmation::Confirmed)]);
+}
+
+/// `VARB-12`, `VARB-13`, a BOM out of sync with the build may be partial, so only the file's read, not the BOM.
+#[test]
+fn opening_a_bom_out_of_sync_with_the_build_reads_only_the_file() {
+    let mut shell = Shell::default();
+    given(&mut shell, &VariantBuilderFile {
+        build_id: 2,
+        bom_consolidation_build_id: 1,
+        ..complete(&[])
+    });
+    shell.tables.insert(
+        source("job1_bom.csv"),
+        standard_bom("bom1", &[item("R1", "MFR1", "MPN1", 1)]),
+    );
+
+    shell.process(open_bom());
+
+    assert_eq!(shell.error(), None);
+    assert_eq!(
+        bom(&shell),
+        Some(BomState::OutOfSync {
+            source: source("job1_bom.csv"),
+            build_id: 2,
+            bom_consolidation_build_id: 1,
+        })
+    );
+    assert_eq!(shell.done(), vec![format!("read {}", path().display())]);
 }

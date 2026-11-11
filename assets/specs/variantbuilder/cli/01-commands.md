@@ -32,7 +32,10 @@ its error.
 "`Quantity`" and "`Status`", "`Confirmed`" or "`Unconfirmed`", whatever the BOM's format, as a JLC PCBA BOM's items have
 their manufacturers and MPNs too. `bom --file <FILE> confirm --ref-des <REF_DES_SET>` and `unconfirm` MUST confirm, or
 unconfirm, the items (`VARB-11`), `--ref-des` given once for each, such as `--ref-des "R1, R2" --ref-des C1`, its
-ref-des in any order. If the core refuses, or the BOM isn't built, the CLI MUST fail with its error.
+ref-des in any order. If the core refuses, or the BOM isn't built, the CLI MUST fail with its error. If the BOM's out of
+sync with the build (`VARB-13`), `list` MUST print nothing, and fail with
+"`BOM out of sync with the build. path: '<path>', build_id: <n>, bom_consolidation_build_id: <n>`", so a tool doesn't
+use a BOM that may be partial, and `confirm` and `unconfirm` fail with the same.
 
 ## Acceptance criteria
 
@@ -59,7 +62,8 @@ ref-des in any order. If the core refuses, or the BOM isn't built, the CLI MUST 
   "`variantbuilder_app: Confirmed BOM items. path: 'job1.variant.json', ref_des_sets: ['R1, R2']`", in order, `bom list`
   then printing it confirmed, of a JLC PCBA BOM too, that rebuilding keeps it, logging
   "`variantbuilder_app::variant_builders: Kept BOM confirmations. path: 'job1.variant.json', kept: 1, dropped: 0`",
-  that `unconfirm` unconfirms it, and that an item not in the BOM is refused (`VARBCLI-5`), and that `create-assembly-rules` writes a file with no
+  that `unconfirm` unconfirms it, and that an item not in the BOM is refused, and, once a build fails, as the BOM is
+  read-only, that `list` prints nothing and fails, and `confirm` fails, until a build succeeds (`VARBCLI-5`, `VARB-13`), and that `create-assembly-rules` writes a file with no
   rules, sets the variant builder's to it, logging
   "`variantbuilder_app: Created assembly rules. path: 'job1.variant.json', assembly_rules: 'rules.csv'`", and refuses to
   replace a file (`VARBCLI-4`).

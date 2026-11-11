@@ -32,7 +32,9 @@ const NEW: &str = r#"{
     "output_placements": null,
     "output_bom": null,
     "bom_format": "Standard",
-    "bom_confirmations": []
+    "bom_confirmations": [],
+    "build_id": 0,
+    "bom_consolidation_build_id": 0
 }"#;
 
 fn path() -> PathBuf {
@@ -417,6 +419,8 @@ fn building_reads_the_file_then_its_data_sources_relative_to_its_folder() {
     assert_eq!(shell.error(), None);
     assert_eq!(shell.done(), vec![
         format!("read {}", path().display()),
+        // `VARB-13`, the build's ID, before the outputs.
+        format!("write {}", path().display()),
         format!(
             "read EdaPlacements {{ eda_tool: DipTrace }} {}",
             source("placements.csv")
@@ -438,6 +442,8 @@ fn building_reads_the_file_then_its_data_sources_relative_to_its_folder() {
                 .join("job1_bom.csv")
                 .display()
         ),
+        // and the consolidation's, after them.
+        format!("write {}", path().display()),
     ]);
     // the substitution is made before the part is mapped, which it's mapped by.
     assert_eq!(
@@ -545,6 +551,11 @@ fn a_file_with_no_bom_format_is_read_as_standard() {
 
     assert_eq!(shell.error(), None);
     assert_eq!(view(&shell).map(|view| view.file.bom_format), Some(BomFormat::Standard));
+    // `VARB-13`, never built, so in sync.
+    assert_eq!(
+        view(&shell).map(|view| (view.file.build_id, view.file.bom_consolidation_build_id)),
+        Some((0, 0))
+    );
 }
 
 /// `VARB-9`, the outputs are where they're written: those set, relative to the file's folder, or else named after the

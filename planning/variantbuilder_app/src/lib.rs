@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use anyhow::Error;
 pub use assembly::assembly_variant::AssemblyVariant;
 use assembly::AssemblyVariantProcessor;
-pub use boms::{BomConfirmation, BomItem, BomRead, BomRow, BomState, BomView, RefDesSet};
+pub use boms::{BomConfirmation, BomItem, BomRead, BomRow, BomState, BomSync, BomView, RefDesSet};
 use crux_core::command::CommandContext;
 use crux_core::macros::effect;
 use crux_core::render::RenderOperation;
@@ -67,18 +67,9 @@ pub struct Model {
     /// The open variant builders, by path (`VARB-3`).
     variant_builders: BTreeMap<PathBuf, VariantBuilderView>,
     statuses: BTreeMap<PathBuf, VariantBuilderStatus>,
-    /// The open BOMs, by their variant builders' paths, each once it's read, and the data sources it was read from, as
-    /// the stores service identifies them (`VARB-12`).
-    boms: BTreeMap<PathBuf, OpenBom>,
-    /// The data sources watched, each once (`STORE-9`).
-    watched: BTreeSet<Source>,
-}
-
-/// A BOM opened, once it's read, and what it was read from (`VARB-12`).
-#[derive(Default)]
-struct OpenBom {
-    bom: Option<BomState>,
-    sources: Vec<Source>,
+    /// The open BOMs, by their variant builders' paths, each once it's read, not watched, as building writes it, and
+    /// reads it again (`VARB-12`).
+    boms: BTreeMap<PathBuf, Option<BomState>>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Default, PartialEq, Debug)]
@@ -149,13 +140,13 @@ pub enum Event {
         done: Done,
         result: Result<VariantBuilderView, VariantBuilderError>,
     },
-    /// The variant builder's variant was built, and its files written, with its view if the file was written, as BOM
-    /// confirmations were dropped, or why not.
+    /// The variant builder's variant was built, and its files written, or why not, with its file's view as it was last
+    /// written, with the build's ID, even if the build failed (`VARB-13`).
     Built {
         path: PathBuf,
-        result: Result<Option<VariantBuilderView>, VariantBuilderError>,
+        build: variant_builders::Build,
     },
-    /// Opens a variant builder's BOM, reading it, and watching it (`VARB-12`).
+    /// Opens a variant builder's BOM, reading it, again each time the variant's built (`VARB-12`).
     OpenBom {
         path: PathBuf,
     },
@@ -171,11 +162,6 @@ pub enum Event {
         /// What was done, for the log.
         done: BomDone,
         result: Result<BomRead, VariantBuilderError>,
-    },
-    /// A data source a BOM was read from may have changed (`STORE-9`).
-    BomSourceChanged {
-        source: Source,
-        output: StoresOutput,
     },
     //
     // Views
@@ -348,10 +334,8 @@ impl App for VariantBuilder {
                                 .variant_builders
                                 .insert(path.clone(), view);
                         }
-                        // `VARB-12`, its format, or where it is, may have changed.
-                        if model.boms.contains_key(&path) {
-                            return Command::all([render::render(), read_bom(model, path)]);
-                        }
+                        // `VARB-12`, the BOM isn't read, as it's as it was built until it's built again, its view saying
+                        // the format it was read in, which a front end compares with the file's.
                     }
                     Err(error) => fail(model, &path, error),
                 }
@@ -362,19 +346,22 @@ impl App for VariantBuilder {
             } => {
                 start(model, &path);
                 Command::new(|ctx| async move {
-                    let result = variant_builders::build(&ctx, &path).await;
+                    let build = variant_builders::build(&ctx, &path).await;
                     ctx.send_event(Event::Built {
                         path,
-                        result,
+                        build,
                     });
                 })
             }
             Event::Built {
                 path,
-                result,
+                build: variant_builders::Build {
+                    view,
+                    result,
+                },
             } => {
                 match result {
-                    Ok(view) => {
+                    Ok(()) => {
                         info!("Built variant. path: '{}'", path.display());
                         finish(model, &path).built = true;
                         update_view(model, &path, view);
@@ -383,7 +370,17 @@ impl App for VariantBuilder {
                             return Command::all([render::render(), read_bom(model, path)]);
                         }
                     }
-                    Err(error) => fail(model, &path, error),
+                    Err(error) => {
+                        fail(model, &path, error);
+                        // `VARB-13`, the file written says the BOM's out of sync, so it isn't read, as it may be
+                        // partial.
+                        if let (Some(view), Some(bom)) = (&view, model.boms.get_mut(&path)) {
+                            let state = BomState::out_of_sync(&path, &view.file);
+                            boms::log_read(&path, &state);
+                            *bom = Some(state);
+                        }
+                        update_view(model, &path, view);
+                    }
                 }
                 render::render()
             }
@@ -452,38 +449,13 @@ impl App for VariantBuilder {
                 let BomRead {
                     view,
                     bom,
-                    sources,
                 } = read;
                 update_view(model, &path, Some(view));
-                let mut commands = vec![render::render()];
-                // only a BOM that's open is kept, and watched.
+                // only a BOM that's open is kept.
                 if let Some(open) = model.boms.get_mut(&path) {
-                    open.bom = Some(bom);
-                    open.sources = sources.clone();
-                    for source in sources {
-                        if model.watched.insert(source.clone()) {
-                            commands.push(watch(source));
-                        }
-                    }
+                    *open = Some(bom);
                 }
-                Command::all(commands)
-            }
-            Event::BomSourceChanged {
-                source,
-                output: _,
-            } => {
-                let paths: Vec<PathBuf> = model
-                    .boms
-                    .iter()
-                    .filter(|(_path, open)| open.sources.contains(&source))
-                    .map(|(path, _open)| path.clone())
-                    .collect();
-                Command::all(
-                    paths
-                        .into_iter()
-                        .map(|path| read_bom(model, path))
-                        .collect::<Vec<_>>(),
-                )
+                render::render()
             }
         }
     }
@@ -495,9 +467,8 @@ impl App for VariantBuilder {
             boms: model
                 .boms
                 .iter()
-                .filter_map(|(path, open)| {
-                    open.bom
-                        .clone()
+                .filter_map(|(path, bom)| {
+                    bom.clone()
                         .map(|bom| (path.clone(), bom))
                 })
                 .collect(),
@@ -523,17 +494,6 @@ fn read_bom(model: &mut Model, path: PathBuf) -> Command<Effect, Event> {
             done: BomDone::Read,
             result,
         });
-    })
-}
-
-/// A stream: the shell answers each time the data source may have changed, for as long as it can watch it (`STORE-9`).
-fn watch(source: Source) -> Command<Effect, Event> {
-    Command::stream_from_shell(StoresOperation::WatchSource {
-        source: source.clone(),
-    })
-    .then_send(move |output| Event::BomSourceChanged {
-        source: source.clone(),
-        output,
     })
 }
 

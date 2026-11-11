@@ -14,9 +14,9 @@ use pnp::placement::{Placement, RefDes};
 use stores_protocol::{
     BomFormat, RecordsKind, RecordsOf, Revision, Source, StoresOperation, StoresOutput, Table, TableKind, TableRecords,
 };
-use tracing::info;
+use tracing::{info, warn};
 
-use crate::variant_builders::{open, VariantBuilderError, VariantBuilderView};
+use crate::variant_builders::{open, VariantBuilderError, VariantBuilderFile, VariantBuilderView};
 use crate::Context;
 
 /// A BOM item's ref-des, sorted as the BOM sorts them, so "`R2, R1`" is the same set as "`R1, R2`" (`VARB-11`).
@@ -161,20 +161,44 @@ impl Debug for BomView {
     }
 }
 
-/// A variant builder's BOM, read, or not found, as its variant isn't built (`VARB-12`).
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
-pub enum BomState {
-    NotFound { source: Source },
-    Loaded(BomView),
+/// Whether a variant builder's BOM, and its confirmations, are of its last build, which succeeded (`VARB-13`).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BomSync {
+    InSync,
+    OutOfSync,
 }
 
-/// A variant builder's file and BOM, as they were read, together, and the data sources read, as the stores service
-/// identifies them, to watch (`VARB-12`).
+/// A variant builder's BOM, read, or not found, as its variant isn't built (`VARB-12`), or not read, as the last build
+/// failed, so it may be partial (`VARB-13`).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub enum BomState {
+    NotFound {
+        source: Source,
+    },
+    Loaded(BomView),
+    OutOfSync {
+        source: Source,
+        build_id: u64,
+        bom_consolidation_build_id: u64,
+    },
+}
+
+impl BomState {
+    /// The variant builder's BOM out of sync with the build, as the file says (`VARB-13`).
+    pub fn out_of_sync(path: &Path, file: &VariantBuilderFile) -> Self {
+        Self::OutOfSync {
+            source: Source::File(file.outputs(path).bom),
+            build_id: file.build_id,
+            bom_consolidation_build_id: file.bom_consolidation_build_id,
+        }
+    }
+}
+
+/// A variant builder's file and BOM, as they were read, together (`VARB-12`).
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct BomRead {
     pub view: VariantBuilderView,
     pub bom: BomState,
-    pub sources: Vec<Source>,
 }
 
 fn confirmation(item: &BomItem, confirmations: &BTreeSet<BomItem>) -> BomConfirmation {
@@ -185,9 +209,16 @@ fn confirmation(item: &BomItem, confirmations: &BTreeSet<BomItem>) -> BomConfirm
 }
 
 /// Reads the variant builder's file, then its BOM as a table, in its format, and, for a JLC PCBA BOM, the variant's
-/// placements, which have its items' parts (`VARB-12`).
+/// placements, which have its items' parts (`VARB-12`), unless the BOM's out of sync with the build, as it may be
+/// partial (`VARB-13`).
 pub(crate) async fn read(ctx: &Context, path: &Path) -> Result<BomRead, VariantBuilderError> {
     let view = open(ctx, path).await?;
+    if view.file.bom_sync() == BomSync::OutOfSync {
+        return Ok(BomRead {
+            bom: BomState::out_of_sync(path, &view.file),
+            view,
+        });
+    }
     let outputs = view.file.outputs(path);
     let format = view.file.bom_format;
     let source = Source::File(outputs.bom);
@@ -200,25 +231,18 @@ pub(crate) async fn read(ctx: &Context, path: &Path) -> Result<BomRead, VariantB
         &source,
     )
     .await?;
-    let mut sources = vec![resolve(ctx, &source).await?];
     let Some(table) = table else {
         return Ok(BomRead {
             view,
             bom: BomState::NotFound {
                 source,
             },
-            sources,
         });
     };
 
     let placements = match format {
         BomFormat::Standard => None,
-        BomFormat::JlcPcba => {
-            let placements_source = Source::File(outputs.placements);
-            let placements = read_placements(ctx, &placements_source).await?;
-            sources.push(resolve(ctx, &placements_source).await?);
-            Some(placements)
-        }
+        BomFormat::JlcPcba => Some(read_placements(ctx, &Source::File(outputs.placements)).await?),
     };
 
     let items = items(&table.table, placements.as_deref())?;
@@ -240,7 +264,6 @@ pub(crate) async fn read(ctx: &Context, path: &Path) -> Result<BomRead, VariantB
     Ok(BomRead {
         view,
         bom: BomState::Loaded(bom),
-        sources,
     })
 }
 
@@ -255,7 +278,6 @@ pub(crate) async fn confirm(
     let BomRead {
         view,
         bom,
-        sources,
     } = read(ctx, path).await?;
     let mut bom = match bom {
         BomState::Loaded(bom) => bom,
@@ -264,6 +286,17 @@ pub(crate) async fn confirm(
         } => {
             return Err(VariantBuilderError::BomNotFound {
                 data_source: source,
+            })
+        }
+        BomState::OutOfSync {
+            build_id,
+            bom_consolidation_build_id,
+            ..
+        } => {
+            return Err(VariantBuilderError::BomOutOfSync {
+                path: path.to_path_buf(),
+                build_id,
+                bom_consolidation_build_id,
             })
         }
     };
@@ -301,7 +334,6 @@ pub(crate) async fn confirm(
             revision,
         },
         bom: BomState::Loaded(bom),
-        sources,
     })
 }
 
@@ -318,6 +350,17 @@ pub(crate) fn log_read(path: &Path, bom: &BomState) {
         BomState::NotFound {
             source,
         } => info!("BOM not found. path: '{}', source: '{}'", path.display(), source),
+        BomState::OutOfSync {
+            source,
+            build_id,
+            bom_consolidation_build_id,
+        } => warn!(
+            "BOM out of sync with the build. path: '{}', source: '{}', build_id: {}, bom_consolidation_build_id: {}",
+            path.display(),
+            source,
+            build_id,
+            bom_consolidation_build_id
+        ),
     }
 }
 
@@ -395,20 +438,5 @@ async fn read_placements(ctx: &Context, source: &Source) -> Result<Vec<Placement
     match crate::read_required(ctx, RecordsKind::Placements, source).await? {
         RecordsOf::Placements(placements) => Ok(placements),
         records => Err(format!("Unexpected records. records: {:?}", records.kind()).into()),
-    }
-}
-
-/// The data source as the stores service identifies it, which is how it's watched (`STORE-6`, `STORE-9`).
-async fn resolve(ctx: &Context, source: &Source) -> Result<Source, VariantBuilderError> {
-    match ctx
-        .request_from_shell(StoresOperation::ResolveSource {
-            source: source.clone(),
-        })
-        .await
-    {
-        StoresOutput::SourceResolved {
-            source,
-        } => Ok(source),
-        output => Err(format!("Unexpected output. output: {:?}", output).into()),
     }
 }
