@@ -7,13 +7,13 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crux_core::Core;
+use crux_core::{Core, Request};
 use eda::placement::{EdaPlacement, EdaPlacementField};
 use pnp::pcb::PcbSide;
 use rust_decimal_macros::dec;
 use variantbuilder_app::{
     Document, EdaTool, Event, Part, Parts, PartsViewItem, Records, RecordsOf, Revision, Source, StoresOperation,
-    StoresOutput, VariantBuilder,
+    StoresOutput, TableRecords, VariantBuilder,
 };
 
 /// A shell, which answers each read of records, of parts, or of a document, from those it keeps, and each write of a
@@ -29,8 +29,12 @@ pub struct Shell {
     pub documents: BTreeMap<PathBuf, String>,
     /// Refuses to write these, saying why.
     pub refused: BTreeMap<PathBuf, String>,
+    /// The table of each data source, such as a BOM.
+    pub tables: BTreeMap<Source, TableRecords>,
     /// The store operations done, in order.
     pub operations: Vec<StoresOperation>,
+    /// The data sources watched, each with its request, answered when it changes.
+    pub watches: Vec<(Source, Request<StoresOperation>)>,
 }
 
 impl Shell {
@@ -39,15 +43,50 @@ impl Shell {
         self.run(effects);
     }
 
+    /// Says the data source watched changed, as the stores service would.
+    pub fn changed(&mut self, source: &Source) {
+        let index = self
+            .watches
+            .iter()
+            .position(|(watched, _request)| watched == source)
+            .expect("watched");
+        let effects = self
+            .core
+            .resolve(&mut self.watches[index].1, StoresOutput::Changed)
+            .unwrap();
+        self.run(effects);
+    }
+
+    /// The data sources watched, in the order they were.
+    pub fn watched(&self) -> Vec<Source> {
+        self.watches
+            .iter()
+            .map(|(source, _request)| source.clone())
+            .collect()
+    }
+
     fn run(&mut self, effects: Vec<variantbuilder_app::Effect>) {
         for effect in effects {
-            if let variantbuilder_app::Effect::Stores(mut request) = effect {
-                let output = self.answer(&request.operation);
-                let effects = self
-                    .core
-                    .resolve(&mut request, output)
-                    .unwrap();
-                self.run(effects);
+            match effect {
+                variantbuilder_app::Effect::Stores(request) if request.operation.is_stream() => {
+                    let StoresOperation::WatchSource {
+                        source,
+                    } = &request.operation
+                    else {
+                        panic!("unexpected stream: {:?}", request.operation)
+                    };
+                    self.watches
+                        .push((source.clone(), request));
+                }
+                variantbuilder_app::Effect::Stores(mut request) => {
+                    let output = self.answer(&request.operation);
+                    let effects = self
+                        .core
+                        .resolve(&mut request, output)
+                        .unwrap();
+                    self.run(effects);
+                }
+                _ => {}
             }
         }
     }
@@ -55,6 +94,14 @@ impl Shell {
     fn answer(&mut self, operation: &StoresOperation) -> StoresOutput {
         self.operations.push(operation.clone());
         match operation {
+            StoresOperation::ResolveSource {
+                source,
+            } => StoresOutput::SourceResolved {
+                source: source.clone(),
+            },
+            StoresOperation::ReadTable {
+                source, ..
+            } => StoresOutput::TableRead(Ok(self.tables.get(source).cloned())),
             StoresOperation::ReadRecords {
                 kind,
                 source,
@@ -117,6 +164,13 @@ impl Shell {
                 StoresOperation::WriteDocument {
                     path, ..
                 } => format!("write {}", path.display()),
+                StoresOperation::ResolveSource {
+                    source,
+                } => format!("resolve {}", source),
+                StoresOperation::ReadTable {
+                    kind,
+                    source,
+                } => format!("read table {:?} {}", kind, source),
                 operation => format!("{:?}", operation),
             })
             .collect()

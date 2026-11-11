@@ -31,7 +31,8 @@ const NEW: &str = r#"{
     "ref_des_no_place_list": [],
     "output_placements": null,
     "output_bom": null,
-    "bom_format": "Standard"
+    "bom_format": "Standard",
+    "bom_confirmations": []
 }"#;
 
 fn path() -> PathBuf {

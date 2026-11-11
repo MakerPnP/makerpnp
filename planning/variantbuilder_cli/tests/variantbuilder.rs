@@ -1129,6 +1129,7 @@ mod help {
               create-assembly-rules  Create an assembly rules file, with no rules, and set the variant builder's assembly rules to it
               configure              Configure a variant builder, setting only the options given
               build                  Build a variant builder's variant
+              bom                    List, confirm and unconfirm a variant builder's BOM items
               help                   Print this message or the help of the given subcommand(s)
 
             Options:
@@ -1179,14 +1180,14 @@ mod help {
                       Parts source
                   --part-mappings <SOURCE>
                       Part-mappings source
-              -v, --verbose...
-                      Increase logging verbosity
                   --global-substitutions [<SOURCE>...]
                       Global substitution sources, shared by designs, none to clear them
-              -q, --quiet...
-                      Decrease logging verbosity
+              -v, --verbose...
+                      Increase logging verbosity
                   --design-substitutions [<SOURCE>...]
                       Design substitution sources, applied before the global ones, none to clear them
+              -q, --quiet...
+                      Decrease logging verbosity
                   --ref-des-exclusion-list [<REF_DES>...]
                       List of reference designators to exclude (test-pads, fiducials, etc), none to clear it
                   --ref-des-no-place-list [<REF_DES>...]

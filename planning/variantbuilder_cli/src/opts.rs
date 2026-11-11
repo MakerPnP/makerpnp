@@ -4,7 +4,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use clap_verbosity_flag::{InfoLevel, Verbosity};
 use cli::args::{BomFormatArg, EdaToolArg};
 use variantbuilder_app::variant_builders::stored_path;
-use variantbuilder_app::{Event, NewVariantBuilder, VariantBuilderChange};
+use variantbuilder_app::{BomConfirmation, Event, NewVariantBuilder, RefDesSet, VariantBuilderChange};
 
 #[derive(Parser)]
 #[command(name = "variantbuilder_cli")]
@@ -70,6 +70,34 @@ pub enum Command {
         /// Variant builder file, <design name>_<variant name>.variant.json
         #[arg(long, value_name = "FILE")]
         file: PathBuf,
+    },
+    /// List, confirm and unconfirm a variant builder's BOM items
+    Bom {
+        /// Variant builder file, <design name>_<variant name>.variant.json
+        #[arg(long, value_name = "FILE")]
+        file: PathBuf,
+
+        #[command(subcommand)]
+        command: BomCommand,
+    },
+}
+
+/// What `bom` does (`VARBCLI-5`).
+#[derive(Subcommand, Clone)]
+pub enum BomCommand {
+    /// List the BOM's items, as CSV, each with its status, confirmed or unconfirmed
+    List,
+    /// Confirm BOM items
+    Confirm {
+        /// An item's reference designators, such as "R1, R2", in any order, once for each item
+        #[arg(long = "ref-des", required = true, value_name = "REF_DES_SET")]
+        ref_des_sets: Vec<String>,
+    },
+    /// Unconfirm BOM items
+    Unconfirm {
+        /// An item's reference designators, such as "R1, R2", in any order, once for each item
+        #[arg(long = "ref-des", required = true, value_name = "REF_DES_SET")]
+        ref_des_sets: Vec<String>,
     },
 }
 
@@ -196,6 +224,43 @@ impl Opts {
             } => Event::Build {
                 path: file,
             },
+            Command::Bom {
+                file,
+                command,
+            } => {
+                let confirm = |ref_des_sets: Vec<String>, confirmation| Event::ConfirmBomItems {
+                    path: file.clone(),
+                    items: ref_des_sets
+                        .iter()
+                        .map(|ref_des_set| match ref_des_set.parse::<RefDesSet>() {
+                            Ok(ref_des_set) => ref_des_set,
+                        })
+                        .collect(),
+                    confirmation,
+                };
+                match command {
+                    BomCommand::List => Event::OpenBom {
+                        path: file.clone(),
+                    },
+                    BomCommand::Confirm {
+                        ref_des_sets,
+                    } => confirm(ref_des_sets, BomConfirmation::Confirmed),
+                    BomCommand::Unconfirm {
+                        ref_des_sets,
+                    } => confirm(ref_des_sets, BomConfirmation::Unconfirmed),
+                }
+            }
+        }
+    }
+
+    /// The variant builder whose BOM is to be listed, once the event is processed (`VARBCLI-5`).
+    pub fn bom_to_list(&self) -> Option<PathBuf> {
+        match &self.command {
+            Command::Bom {
+                file,
+                command: BomCommand::List,
+            } => Some(file.clone()),
+            _ => None,
         }
     }
 }

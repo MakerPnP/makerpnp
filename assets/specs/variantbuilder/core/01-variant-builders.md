@@ -27,6 +27,7 @@ GUI shows them in (`VBGUI-2`):
 | `output_placements` | The variant's placements file. | None, see `VARB-5` |
 | `output_bom` | The variant's BOM file. | None, see `VARB-5` |
 | `bom_format` | The BOM's format: `Standard` or `JlcPcba` (`VARB-10`). | `Standard` |
+| `bom_confirmations` | The BOM items the user confirmed, each its ref-des set, sorted, its manufacturer, MPN and quantity (`VARB-11`). | None |
 
 A field that's left out of the file MUST be read as it is when it's new, so the file can be written by hand. A data
 source or output is a path, and a relative path MUST be relative to the variant builder's folder, so the folder can be
@@ -71,7 +72,11 @@ substitution's source, "`Design`" or "`Global`", which they show (`VBGUI-7`). An
 variant builder's name, with
 `_placements.csv` or `_bom.csv`, in its folder, so `job1.variant.json` writes `job1_placements.csv` and `job1_bom.csv`.
 The core MUST log "`Building variant. path: '<path>'`" once the file is read, then build as `STORE-14` says, then
-"`Built variant. path: '<path>'`" once its files are written.
+"`Built variant. path: '<path>'`" once its files are written. Once the BOM is written, the BOM confirmations MUST be
+those that exactly match an item of the new BOM, its ref-des set, manufacturer, MPN and quantity, the rest dropped
+for good, as the user is to check them again (`VARB-11`), and the core MUST log
+"`Kept BOM confirmations. path: '<path>', kept: <n>, dropped: <n>`", having the stores service write the file only if
+any was dropped, and updating its view if it's open. If the BOM is open (`VARB-12`), it MUST be read again.
 
 **VARB-6 — The core's logs.** *Confirmed.* The core MUST log each event it receives, at debug level, as
 "`Received event. event: <event>`" (`LOG-1`), and why it refused one, as "`Event failed. error: <error>`" (`LOG-2`).
@@ -113,6 +118,33 @@ one until `JlcPcba` is chosen.
 
 Every value MUST be quoted, as the variant's placements' are.
 
+**VARB-11 — Confirming BOM items.** *Confirmed.* The user MUST confirm each BOM item is right, and MAY unconfirm one
+confirmed by mistake. A BOM item is its ref-des set, its manufacturer, its MPN and its quantity, a ref-des set being
+the item's ref-des, sorted as the BOM sorts them (`VARB-10`), so "`R2, R1`" is the same set as "`R1, R2`". Confirming
+items (`ConfirmBomItems`, with `BomConfirmation::Confirmed` or `Unconfirmed`, by their ref-des sets) MUST have the
+stores service read the variant builder's file and its BOM, as `VARB-12` does, find each item in the BOM by its ref-des
+set, and, if every one is found, keep each confirmed item in the file's `bom_confirmations`, or remove each unconfirmed
+one, and have the service write the file. A ref-des set not in the BOM MUST refuse with
+"`BOM item not found. ref_des_set: '<ref-des set>'`", and nothing is written. A BOM that isn't built MUST refuse with
+"`Data source not found. source: '<source>'`". Once it's written, the core MUST log
+"`Confirmed BOM items. path: '<path>', ref_des_sets: [<ref-des sets>]`" or
+"`Unconfirmed BOM items. path: '<path>', ref_des_sets: [<ref-des sets>]`", each set single-quoted, and update its
+views of the variant builder and its BOM, if they're open. The confirmations are kept in the variant builder's file, not
+the BOM, as building writes the BOM again (`VARB-5`). The placements not placed aren't in the BOM (`VARB-10`), so they
+aren't confirmed.
+
+**VARB-12 — The BOM's view.** *Confirmed.* Opening a variant builder's BOM (`OpenBom`) MUST have the stores service read
+the variant builder's file, then its BOM as a table, in its format (`STORE-17`), and the core's view MUST then have, by
+the variant builder's path, the BOM's table, as read, and each of its rows' items (`VARB-11`), and each item's status,
+`BomConfirmation::Confirmed` if a confirmation exactly matches it, and `Unconfirmed` if not, worked out by the core once,
+as the BOM is read, or the confirmations change, not by a front end, which only shows them. A standard BOM's rows have
+each item's manufacturer and MPN. A JLC PCBA BOM's don't, as its comment can't be read back reliably, so the core MUST
+also have the service read the variant's placements, and take each item's part from its ref-des' placements, refusing
+with "`The BOM doesn't match the variant's placements. ref_des_set: '<ref-des set>'`" if one isn't there, or they're of
+different parts. A BOM that isn't built MUST be in the view as not found, with its source, and is read once it's built.
+The BOM, and the placements read with it, MUST be watched (`STORE-9`), and read again when they change, by anyone. Once
+it's read, the core MUST log "`Opened BOM. path: '<path>', revision: '<revision>', items: <n>, confirmed: <n>`".
+
 ## Acceptance criteria
 
 - `planning/variantbuilder_app/tests/variant_builders.rs`, with no files, answers the operations the core asks for, and
@@ -138,6 +170,16 @@ Every value MUST be quoted, as the variant's placements' are.
     and a data source's path is relative to the file's folder (`VARB-9`);
   - building writes the BOM in the standard format, by default, and in the JLC PCBA format when it's chosen, a file
     with no format being read as `Standard` (`VARB-1`, `VARB-10`).
+- `planning/variantbuilder_app/tests/boms.rs`, with no files, checks:
+  - opening a standard BOM reads the file, then the BOM's table, and each row's item and status, confirmed only if a
+    confirmation exactly matches it, and watches the BOM (`VARB-12`);
+  - opening a JLC PCBA BOM takes each item's part from the variant's placements, and refuses a BOM that doesn't match
+    them (`VARB-12`);
+  - a BOM not built is not found, and is read once it's built, and a BOM changed is read again (`VARB-12`);
+  - confirming items writes them to the file, by their ref-des sets in any order, and updates the BOM's statuses, and
+    unconfirming removes them, and that an item not in the BOM is refused, and nothing written (`VARB-11`);
+  - building keeps only the confirmations that exactly match an item of the new BOM, writing the file only if any was
+    dropped (`VARB-5`, `VARB-11`).
 - The CLI's tests check the core logs "`variantbuilder_app: Received event. event: Create {`",
   "`variantbuilder_app: Created variant builder. path: '`", "`variantbuilder_app: Received event. event: Build {`",
   "`variantbuilder_app::variant_builders: Building variant. path: '`" and "`variantbuilder_app: Built variant. path: '`", in order

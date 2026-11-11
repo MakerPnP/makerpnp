@@ -27,6 +27,13 @@ variant (`VARB-5`), and if the core refuses, fail with its error.
 variant builder (`VARB-8`), with the path made relative as `configure` makes them, and if the core refuses, fail with
 its error.
 
+**VARBCLI-5 — `bom`.** *Confirmed.* `variantbuilder_cli bom --file <FILE> list` MUST open the variant builder's BOM
+(`VARB-12`) and print each item as CSV, every value quoted, with the headers "`RefDesSet`", "`Manufacturer`", "`Mpn`",
+"`Quantity`" and "`Status`", "`Confirmed`" or "`Unconfirmed`", whatever the BOM's format, as a JLC PCBA BOM's items have
+their manufacturers and MPNs too. `bom --file <FILE> confirm --ref-des <REF_DES_SET>` and `unconfirm` MUST confirm, or
+unconfirm, the items (`VARB-11`), `--ref-des` given once for each, such as `--ref-des "R1, R2" --ref-des C1`, its
+ref-des in any order. If the core refuses, or the BOM isn't built, the CLI MUST fail with its error.
+
 ## Acceptance criteria
 
 - `planning/variantbuilder_cli/tests/variantbuilder.rs` creates, configures and builds variants of DipTrace, KiCad and
@@ -46,7 +53,13 @@ its error.
   `--bom-format jlc-pcba` sets the format, and building then writes a JLC PCBA BOM (`VARB-10`), and that a
   variant builder that doesn't exist isn't configured (`VARBCLI-2`), that `build` names what an incomplete variant
   builder is missing, and reads no data source (`VARBCLI-3`), that the BOM built leaves out the placements in the
-  no-place list, which the variant's placements keep, not placed (`VARB-10`, `ISSUE-28`), and that `create-assembly-rules` writes a file with no
+  no-place list, which the variant's placements keep, not placed (`VARB-10`, `ISSUE-28`), that `bom list` prints a
+  built BOM's items, unconfirmed, that `bom confirm --ref-des "R2, R1"` confirms the item "`R1, R2`", logging
+  "`variantbuilder_app: Received event. event: ConfirmBomItems {`" and
+  "`variantbuilder_app: Confirmed BOM items. path: 'job1.variant.json', ref_des_sets: ['R1, R2']`", in order, `bom list`
+  then printing it confirmed, of a JLC PCBA BOM too, that rebuilding keeps it, logging
+  "`variantbuilder_app::variant_builders: Kept BOM confirmations. path: 'job1.variant.json', kept: 1, dropped: 0`",
+  that `unconfirm` unconfirms it, and that an item not in the BOM is refused (`VARBCLI-5`), and that `create-assembly-rules` writes a file with no
   rules, sets the variant builder's to it, logging
   "`variantbuilder_app: Created assembly rules. path: 'job1.variant.json', assembly_rules: 'rules.csv'`", and refuses to
   replace a file (`VARBCLI-4`).

@@ -32,6 +32,8 @@ pub fn process_effect(core: &Core, effect: Effect, tx: &Arc<Sender<Effect>>) -> 
     trace!("effect: {:?}", effect);
 
     match effect {
+        // `STORE-9`, the CLI is done before anything could change, so it watches nothing.
+        Effect::Stores(request) if request.operation.is_stream() => {}
         // `STORE-7`, the CLI does one thing at a time, so it waits for each store operation, and gives the core its result.
         Effect::Stores(mut request) => {
             let output = block_on(stores_service().perform_once(request.operation.clone()))

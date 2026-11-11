@@ -1,6 +1,7 @@
 //! A variant builder's file, `<name>.variant.json`, which defines a variant, and the data sources it's built from, so
 //! the user defines it once, and builds it again and again (`VARB`).
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use eda::EdaTool;
@@ -8,6 +9,7 @@ use stores_protocol::{BomFormat, Revision, StoresOperation, StoresOutput};
 use thiserror::Error;
 use tracing::info;
 
+use crate::boms::{BomItem, RefDesSet};
 use crate::{AssemblyVariant, BuildArgs, Context, Source};
 
 /// The extension of a variant builder's file, after its name.
@@ -55,6 +57,8 @@ pub struct VariantBuilderFile {
     pub output_bom: Option<PathBuf>,
     /// The BOM's format, `Standard` unless chosen (`VARB-10`).
     pub bom_format: BomFormat,
+    /// The BOM items the user confirmed, kept here, not in the BOM, as building writes the BOM again (`VARB-11`).
+    pub bom_confirmations: BTreeSet<BomItem>,
 }
 
 impl Default for VariantBuilderFile {
@@ -76,6 +80,7 @@ impl Default for VariantBuilderFile {
             output_placements: None,
             output_bom: None,
             bom_format: BomFormat::default(),
+            bom_confirmations: BTreeSet::new(),
         }
     }
 }
@@ -353,6 +358,14 @@ pub enum VariantBuilderError {
     Incomplete { path: PathBuf, missing: Vec<String> },
     #[error("Assembly rules exist already. path: '{}'", path.display())]
     AssemblyRulesExistAlready { path: PathBuf },
+    /// The variant builder's BOM isn't there, as its variant isn't built (`VARB-11`).
+    #[error("Data source not found. source: '{data_source}'")]
+    BomNotFound { data_source: Source },
+    #[error("BOM item not found. ref_des_set: '{ref_des_set}'")]
+    BomItemNotFound { ref_des_set: RefDesSet },
+    /// A JLC PCBA BOM's item's placements aren't in the variant's placements, or are of different parts (`VARB-12`).
+    #[error("The BOM doesn't match the variant's placements. ref_des_set: '{ref_des_set}'")]
+    BomMismatch { ref_des_set: RefDesSet },
     /// The stores service couldn't read or write a file, or the build failed, saying why.
     #[error("{cause}")]
     Store { cause: String },
@@ -447,15 +460,37 @@ pub(crate) async fn create_assembly_rules(
     .await
 }
 
-/// Reads a variant builder's file, and builds its variant (`VARB-5`).
-pub(crate) async fn build(ctx: &Context, path: &Path) -> Result<(), VariantBuilderError> {
+/// Reads a variant builder's file, and builds its variant (`VARB-5`), then keeps only the BOM confirmations that
+/// exactly match an item of the new BOM, writing the file, and giving its view, only if any was dropped (`VARB-11`).
+pub(crate) async fn build(ctx: &Context, path: &Path) -> Result<Option<VariantBuilderView>, VariantBuilderError> {
     let VariantBuilderView {
-        file, ..
+        mut file, ..
     } = open(ctx, path).await?;
     let args = file.build_args(path)?;
     info!("Building variant. path: '{}'", path.display());
-    crate::build(ctx, args).await?;
-    Ok(())
+    let items: BTreeSet<BomItem> = crate::build(ctx, args)
+        .await?
+        .into_iter()
+        .collect();
+
+    let (kept, dropped): (BTreeSet<BomItem>, BTreeSet<BomItem>) = std::mem::take(&mut file.bom_confirmations)
+        .into_iter()
+        .partition(|confirmation| items.contains(confirmation));
+    info!(
+        "Kept BOM confirmations. path: '{}', kept: {}, dropped: {}",
+        path.display(),
+        kept.len(),
+        dropped.len()
+    );
+    file.bom_confirmations = kept;
+    if dropped.is_empty() {
+        return Ok(None);
+    }
+    let revision = write_document(ctx, path, file.contents()?).await?;
+    Ok(Some(VariantBuilderView {
+        file,
+        revision,
+    }))
 }
 
 async fn read_document(ctx: &Context, path: &Path) -> Result<Option<stores_protocol::Document>, VariantBuilderError> {

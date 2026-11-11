@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use anyhow::Error;
 pub use assembly::assembly_variant::AssemblyVariant;
 use assembly::AssemblyVariantProcessor;
+pub use boms::{BomConfirmation, BomItem, BomRead, BomRow, BomState, BomView, RefDesSet};
 use crux_core::command::CommandContext;
 use crux_core::macros::effect;
 use crux_core::render::RenderOperation;
@@ -39,8 +40,8 @@ pub use stores::placements::PlacementsSource;
 pub use stores::substitutions::EdaSubstitutionsSource;
 use stores::{assembly_rules, part_mappings, substitutions};
 pub use stores_protocol::{
-    BomFormat, Document, Parts, PartsViewItem, Records, RecordsKind, RecordsOf, Revision, Source, StoresOperation,
-    StoresOutput,
+    BomFormat, Document, JlcPcbaBomViewItem, Parts, PartsViewItem, Placement, Records, RecordsKind, RecordsOf,
+    Revision, Source, StandardBomViewItem, StoresOperation, StoresOutput, Table, TableKind, TableRecords,
 };
 use termtree::Tree;
 use thiserror::Error;
@@ -52,6 +53,7 @@ pub use variant_builders::{
 
 extern crate serde_regex;
 
+pub mod boms;
 pub mod variant_builders;
 
 type Context = CommandContext<Effect, Event>;
@@ -65,6 +67,18 @@ pub struct Model {
     /// The open variant builders, by path (`VARB-3`).
     variant_builders: BTreeMap<PathBuf, VariantBuilderView>,
     statuses: BTreeMap<PathBuf, VariantBuilderStatus>,
+    /// The open BOMs, by their variant builders' paths, each once it's read, and the data sources it was read from, as
+    /// the stores service identifies them (`VARB-12`).
+    boms: BTreeMap<PathBuf, OpenBom>,
+    /// The data sources watched, each once (`STORE-9`).
+    watched: BTreeSet<Source>,
+}
+
+/// A BOM opened, once it's read, and what it was read from (`VARB-12`).
+#[derive(Default)]
+struct OpenBom {
+    bom: Option<BomState>,
+    sources: Vec<Source>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Default, PartialEq, Debug)]
@@ -73,6 +87,8 @@ pub struct OperationViewModel {
     pub error: Option<String>,
     /// The open variant builders, by path (`VARB-3`).
     pub variant_builders: BTreeMap<PathBuf, VariantBuilderView>,
+    /// The open BOMs, by their variant builders' paths, once they're read (`VARB-12`).
+    pub boms: BTreeMap<PathBuf, BomState>,
     /// What's being done to each variant builder asked for, and how the last event for it went (`VARB-7`).
     pub statuses: BTreeMap<PathBuf, VariantBuilderStatus>,
 }
@@ -133,10 +149,33 @@ pub enum Event {
         done: Done,
         result: Result<VariantBuilderView, VariantBuilderError>,
     },
-    /// The variant builder's variant was built, and its files written, or why not.
+    /// The variant builder's variant was built, and its files written, with its view if the file was written, as BOM
+    /// confirmations were dropped, or why not.
     Built {
         path: PathBuf,
-        result: Result<(), VariantBuilderError>,
+        result: Result<Option<VariantBuilderView>, VariantBuilderError>,
+    },
+    /// Opens a variant builder's BOM, reading it, and watching it (`VARB-12`).
+    OpenBom {
+        path: PathBuf,
+    },
+    /// Confirms, or unconfirms, the variant builder's BOM items, by their ref-des sets (`VARB-11`).
+    ConfirmBomItems {
+        path: PathBuf,
+        items: Vec<RefDesSet>,
+        confirmation: BomConfirmation,
+    },
+    /// A variant builder's BOM was read, or the items were confirmed, or why not.
+    BomRead {
+        path: PathBuf,
+        /// What was done, for the log.
+        done: BomDone,
+        result: Result<BomRead, VariantBuilderError>,
+    },
+    /// A data source a BOM was read from may have changed (`STORE-9`).
+    BomSourceChanged {
+        source: Source,
+        output: StoresOutput,
     },
     //
     // Views
@@ -150,6 +189,16 @@ pub enum Done {
     Opened,
     Configured { change_count: usize },
     AssemblyRulesCreated { assembly_rules: PathBuf },
+}
+
+/// What was done to a variant builder's BOM, see [`Event::BomRead`].
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
+pub enum BomDone {
+    Read,
+    Confirmed {
+        ref_des_sets: Vec<RefDesSet>,
+        confirmation: BomConfirmation,
+    },
 }
 
 /// What [`Event::Build`] builds, from what.
@@ -179,10 +228,10 @@ struct Inputs {
     assembly_rules: Vec<BTreeMap<String, String>>,
 }
 
-/// The contents of each file to write.
+/// The contents of each file to write, and the BOM's items.
 struct Outputs {
     placements: String,
-    bom: Option<String>,
+    bom: Option<(String, Vec<BomItem>)>,
 }
 
 impl App for VariantBuilder {
@@ -297,7 +346,11 @@ impl App for VariantBuilder {
                         {
                             model
                                 .variant_builders
-                                .insert(path, view);
+                                .insert(path.clone(), view);
+                        }
+                        // `VARB-12`, its format, or where it is, may have changed.
+                        if model.boms.contains_key(&path) {
+                            return Command::all([render::render(), read_bom(model, path)]);
                         }
                     }
                     Err(error) => fail(model, &path, error),
@@ -321,13 +374,116 @@ impl App for VariantBuilder {
                 result,
             } => {
                 match result {
-                    Ok(()) => {
+                    Ok(view) => {
                         info!("Built variant. path: '{}'", path.display());
                         finish(model, &path).built = true;
+                        update_view(model, &path, view);
+                        // `VARB-5`, `VARB-12`, the BOM was written again.
+                        if model.boms.contains_key(&path) {
+                            return Command::all([render::render(), read_bom(model, path)]);
+                        }
                     }
                     Err(error) => fail(model, &path, error),
                 }
                 render::render()
+            }
+            Event::OpenBom {
+                path,
+            } => {
+                model
+                    .boms
+                    .entry(path.clone())
+                    .or_default();
+                read_bom(model, path)
+            }
+            Event::ConfirmBomItems {
+                path,
+                items,
+                confirmation,
+            } => {
+                start(model, &path);
+                Command::new(|ctx| async move {
+                    let result = boms::confirm(&ctx, &path, &items, confirmation).await;
+                    ctx.send_event(Event::BomRead {
+                        path,
+                        done: BomDone::Confirmed {
+                            ref_des_sets: items,
+                            confirmation,
+                        },
+                        result,
+                    });
+                })
+            }
+            Event::BomRead {
+                path,
+                done,
+                result,
+            } => {
+                let read = match result {
+                    Ok(read) => read,
+                    Err(error) => {
+                        fail(model, &path, error);
+                        return render::render();
+                    }
+                };
+                finish(model, &path);
+                match &done {
+                    BomDone::Read => boms::log_read(&path, &read.bom),
+                    BomDone::Confirmed {
+                        ref_des_sets,
+                        confirmation,
+                    } => {
+                        let ref_des_sets: Vec<String> = ref_des_sets
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect();
+                        let message = match confirmation {
+                            BomConfirmation::Confirmed => "Confirmed BOM items.",
+                            BomConfirmation::Unconfirmed => "Unconfirmed BOM items.",
+                        };
+                        info!(
+                            "{} path: '{}', ref_des_sets: {}",
+                            message,
+                            path.display(),
+                            stores_protocol::quoted_list(&ref_des_sets)
+                        );
+                    }
+                }
+                let BomRead {
+                    view,
+                    bom,
+                    sources,
+                } = read;
+                update_view(model, &path, Some(view));
+                let mut commands = vec![render::render()];
+                // only a BOM that's open is kept, and watched.
+                if let Some(open) = model.boms.get_mut(&path) {
+                    open.bom = Some(bom);
+                    open.sources = sources.clone();
+                    for source in sources {
+                        if model.watched.insert(source.clone()) {
+                            commands.push(watch(source));
+                        }
+                    }
+                }
+                Command::all(commands)
+            }
+            Event::BomSourceChanged {
+                source,
+                output: _,
+            } => {
+                let paths: Vec<PathBuf> = model
+                    .boms
+                    .iter()
+                    .filter(|(_path, open)| open.sources.contains(&source))
+                    .map(|(path, _open)| path.clone())
+                    .collect();
+                Command::all(
+                    paths
+                        .into_iter()
+                        .map(|path| read_bom(model, path))
+                        .collect::<Vec<_>>(),
+                )
             }
         }
     }
@@ -336,9 +492,49 @@ impl App for VariantBuilder {
         OperationViewModel {
             error: model.error.clone(),
             variant_builders: model.variant_builders.clone(),
+            boms: model
+                .boms
+                .iter()
+                .filter_map(|(path, open)| {
+                    open.bom
+                        .clone()
+                        .map(|bom| (path.clone(), bom))
+                })
+                .collect(),
             statuses: model.statuses.clone(),
         }
     }
+}
+
+/// Updates the view of a variant builder that's open, with its file as written.
+fn update_view(model: &mut Model, path: &PathBuf, view: Option<VariantBuilderView>) {
+    if let (Some(view), Some(open)) = (view, model.variant_builders.get_mut(path)) {
+        *open = view;
+    }
+}
+
+/// Reads the variant builder's BOM (`VARB-12`).
+fn read_bom(model: &mut Model, path: PathBuf) -> Command<Effect, Event> {
+    start(model, &path);
+    Command::new(|ctx| async move {
+        let result = boms::read(&ctx, &path).await;
+        ctx.send_event(Event::BomRead {
+            path,
+            done: BomDone::Read,
+            result,
+        });
+    })
+}
+
+/// A stream: the shell answers each time the data source may have changed, for as long as it can watch it (`STORE-9`).
+fn watch(source: Source) -> Command<Effect, Event> {
+    Command::stream_from_shell(StoresOperation::WatchSource {
+        source: source.clone(),
+    })
+    .then_send(move |output| Event::BomSourceChanged {
+        source: source.clone(),
+        output,
+    })
 }
 
 /// An event for the variant builder is being processed (`VARB-7`).
@@ -378,8 +574,8 @@ enum AppError {
 
 /// Reads each data source, by the stores service, builds the variant, then writes its placements, and its BOM, by the
 /// stores service, as documents whose contents the core makes (`STORE-14`). The first that can't be read or written
-/// says why, and stops the rest.
-async fn build(ctx: &Context, args: BuildArgs) -> Result<(), String> {
+/// says why, and stops the rest. Gives the BOM's items, if it's written.
+async fn build(ctx: &Context, args: BuildArgs) -> Result<Vec<BomItem>, String> {
     let inputs = read_inputs(ctx, &args).await?;
 
     // the variant is built between the reads and the writes, as the rules it's built with can't be held across them.
@@ -389,12 +585,13 @@ async fn build(ctx: &Context, args: BuildArgs) -> Result<(), String> {
     write_document(ctx, &PathBuf::from(&args.output), outputs.placements).await?;
     info!("Output written to '{}'", args.output);
 
-    if let (Some(output_bom), Some(bom)) = (&args.output_bom, outputs.bom) {
+    if let (Some(output_bom), Some((bom, items))) = (&args.output_bom, outputs.bom) {
         write_document(ctx, &PathBuf::from(output_bom), bom).await?;
         info!("BOM written to '{}'", output_bom);
+        return Ok(items);
     }
 
-    Ok(())
+    Ok(vec![])
 }
 
 /// The records of each data source, in the order they were read when the core read them itself.
@@ -456,7 +653,7 @@ async fn read_inputs(ctx: &Context, args: &BuildArgs) -> Result<Inputs, String> 
 }
 
 /// The records of a data source that must exist, read by the stores service (`STORE-11`).
-async fn read_required(ctx: &Context, kind: RecordsKind, source: &Source) -> Result<RecordsOf, String> {
+pub(crate) async fn read_required(ctx: &Context, kind: RecordsKind, source: &Source) -> Result<RecordsOf, String> {
     match ctx
         .request_from_shell(StoresOperation::ReadRecords {
             kind,
@@ -674,13 +871,14 @@ fn csv_contents(writer: csv::Writer<Vec<u8>>) -> anyhow::Result<String> {
     Ok(String::from_utf8(contents)?)
 }
 
-/// The variant's BOM, as CSV, in the format (`VARB-10`): the standard one with headers, JLC PCBA's without.
+/// The variant's BOM, as CSV, in the format (`VARB-10`): the standard one with headers, JLC PCBA's without, and its
+/// items, as they're confirmed (`VARB-11`).
 fn output_bom_csv(
     eda_tool: EdaTool,
     bom_format: BomFormat,
     matched_mappings: &Vec<PlacementPartMappingResult>,
     parts_and_meta_data: &Vec<(Part, HashMap<String, String>)>,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<(String, Vec<BomItem>)> {
     let mut writer = csv::WriterBuilder::new()
         .has_headers(matches!(bom_format, BomFormat::Standard))
         .quote_style(QuoteStyle::Always)
@@ -730,8 +928,10 @@ fn output_bom_csv(
         }
     }
 
+    let mut items = vec![];
     for (part, (ref_des_set, footprint)) in parts.into_iter() {
         let quantity = ref_des_set.len();
+        items.push(BomItem::new(ref_des_set.iter().cloned().collect(), &part, quantity));
         let ref_des_set_joined = ref_des_set
             .iter()
             .map(ToString::to_string)
@@ -759,7 +959,7 @@ fn output_bom_csv(
         }
     }
 
-    csv_contents(writer)
+    Ok((csv_contents(writer)?, items))
 }
 
 fn build_mapping_tree(

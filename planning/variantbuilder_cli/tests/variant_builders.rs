@@ -253,39 +253,8 @@ fn configure_says_a_variant_builder_that_does_not_exist_is_not_found() -> Result
 fn the_bom_leaves_out_the_placements_not_placed() -> Result<(), anyhow::Error> {
     let temp_dir = tempdir()?;
     let folder = temp_dir.path();
-    write(folder.join("board1.csv"), indoc! {r#"
-        "RefDes","Name","Value","Side","X","Y","Rotation"
-        "R1","RES_0402","330R","Top","10","20","90"
-        "R2","RES_0402","330R","Top","30","20","90"
-        "C1","CAP_0402","100nF","Top","50","20","0"
-        "#})?;
-    write(folder.join("parts.csv"), indoc! {r#"
-        "Manufacturer","Mpn"
-        "MFR1","MPN1"
-        "MFR2","MPN2"
-        "#})?;
-    write(folder.join("part-mappings.csv"), indoc! {r#"
-        "Eda","Name","Value","Manufacturer","Mpn"
-        "DipTrace","RES_0402","330R","MFR1","MPN1"
-        "DipTrace","CAP_0402","100nF","MFR2","MPN2"
-        "#})?;
+    given_a_design_of_two_parts(folder, &["--ref-des-no-place-list", "R2,C1"])?;
 
-    let output = run(folder, &[
-        "create",
-        "--file",
-        "job1.variant.json",
-        "--eda",
-        "diptrace",
-        "--placements",
-        "board1.csv",
-        "--parts",
-        "parts.csv",
-        "--part-mappings",
-        "part-mappings.csv",
-        "--ref-des-no-place-list",
-        "R2,C1",
-    ])?;
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let output = run(folder, &["build", "--file", "job1.variant.json"])?;
 
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -307,6 +276,143 @@ fn the_bom_leaves_out_the_placements_not_placed() -> Result<(), anyhow::Error> {
         "stores_service: Performing stores operation. operation: WriteDocument {",
         "variantbuilder_app: Built variant. path: 'job1.variant.json'",
     ]);
+
+    Ok(())
+}
+
+/// A DipTrace design, `board1`, of two resistors, `R1` and `R2`, of one part, `MFR1`'s `MPN1`, and a capacitor, `C1`, of
+/// another, `MFR2`'s `MPN2`, and a variant builder of it, `job1.variant.json`, created with the options.
+fn given_a_design_of_two_parts(folder: &Path, options: &[&str]) -> Result<(), anyhow::Error> {
+    write(folder.join("board1.csv"), indoc! {r#"
+        "RefDes","Name","Value","Side","X","Y","Rotation"
+        "R1","RES_0402","330R","Top","10","20","90"
+        "R2","RES_0402","330R","Top","30","20","90"
+        "C1","CAP_0402","100nF","Top","50","20","0"
+        "#})?;
+    write(folder.join("parts.csv"), indoc! {r#"
+        "Manufacturer","Mpn"
+        "MFR1","MPN1"
+        "MFR2","MPN2"
+        "#})?;
+    write(folder.join("part-mappings.csv"), indoc! {r#"
+        "Eda","Name","Value","Manufacturer","Mpn"
+        "DipTrace","RES_0402","330R","MFR1","MPN1"
+        "DipTrace","CAP_0402","100nF","MFR2","MPN2"
+        "#})?;
+
+    let mut args = vec![
+        "create",
+        "--file",
+        "job1.variant.json",
+        "--eda",
+        "diptrace",
+        "--placements",
+        "board1.csv",
+        "--parts",
+        "parts.csv",
+        "--part-mappings",
+        "part-mappings.csv",
+    ];
+    args.extend(options);
+    let output = run(folder, &args)?;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    Ok(())
+}
+
+/// Runs the CLI, checking it succeeds, and gives what it printed.
+fn run_ok(folder: &Path, args: &[&str]) -> Result<String, anyhow::Error> {
+    let output = run(folder, args)?;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    Ok(String::from_utf8(output.stdout)?)
+}
+
+/// `VARBCLI-5`, `VARB-11`, `VARB-12`, `VARB-5`, an item is confirmed by its ref-des set, in any order, kept when the BOM
+/// is built again, in another format too, and unconfirmed.
+#[test]
+fn bom_items_are_listed_confirmed_and_unconfirmed() -> Result<(), anyhow::Error> {
+    let temp_dir = tempdir()?;
+    let folder = temp_dir.path();
+    given_a_design_of_two_parts(folder, &[])?;
+    run_ok(folder, &["build", "--file", "job1.variant.json"])?;
+
+    let list = ["bom", "--file", "job1.variant.json", "list"];
+    assert_eq!(run_ok(folder, &list)?, indoc! {r#"
+        "RefDesSet","Manufacturer","Mpn","Quantity","Status"
+        "R1, R2","MFR1","MPN1","2","Unconfirmed"
+        "C1","MFR2","MPN2","1","Unconfirmed"
+        "#});
+
+    run_ok(folder, &[
+        "bom",
+        "--file",
+        "job1.variant.json",
+        "confirm",
+        "--ref-des",
+        "R2, R1",
+    ])?;
+
+    assert_contains_inorder!(trace(folder)?, [
+        "variantbuilder_app: Received event. event: ConfirmBomItems {",
+        "variantbuilder_app: Confirmed BOM items. path: 'job1.variant.json', ref_des_sets: ['R1, R2']",
+    ]);
+    assert_eq!(run_ok(folder, &list)?, indoc! {r#"
+        "RefDesSet","Manufacturer","Mpn","Quantity","Status"
+        "R1, R2","MFR1","MPN1","2","Confirmed"
+        "C1","MFR2","MPN2","1","Unconfirmed"
+        "#});
+
+    // the same items, in the JLC PCBA format, whose comment has the part.
+    run_ok(folder, &[
+        "configure",
+        "--file",
+        "job1.variant.json",
+        "--bom-format",
+        "jlc-pcba",
+    ])?;
+    run_ok(folder, &["build", "--file", "job1.variant.json"])?;
+
+    assert_contains_inorder!(trace(folder)?, [
+        "variantbuilder_app: Received event. event: Build {",
+        "variantbuilder_app::variant_builders: Kept BOM confirmations. path: 'job1.variant.json', kept: 1, dropped: 0",
+        "variantbuilder_app: Built variant. path: 'job1.variant.json'",
+    ]);
+    assert!(read_to_string(folder.join("job1_bom.csv"))?.starts_with("\"MPN1 (MFR1)\",\"R1, R2\","));
+    assert_eq!(run_ok(folder, &list)?, indoc! {r#"
+        "RefDesSet","Manufacturer","Mpn","Quantity","Status"
+        "R1, R2","MFR1","MPN1","2","Confirmed"
+        "C1","MFR2","MPN2","1","Unconfirmed"
+        "#});
+
+    run_ok(folder, &[
+        "bom",
+        "--file",
+        "job1.variant.json",
+        "unconfirm",
+        "--ref-des",
+        "R1, R2",
+    ])?;
+
+    assert_contains_inorder!(trace(folder)?, [
+        "variantbuilder_app: Received event. event: ConfirmBomItems {",
+        "variantbuilder_app: Unconfirmed BOM items. path: 'job1.variant.json', ref_des_sets: ['R1, R2']",
+    ]);
+    assert!(run_ok(folder, &list)?.contains("\"R1, R2\",\"MFR1\",\"MPN1\",\"2\",\"Unconfirmed\""));
+
+    let output = run(folder, &[
+        "bom",
+        "--file",
+        "job1.variant.json",
+        "confirm",
+        "--ref-des",
+        "C1",
+        "--ref-des",
+        "C9",
+    ])?;
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(stderr.contains("BOM item not found. ref_des_set: 'C9'"), "{stderr}");
+    assert!(run_ok(folder, &list)?.contains("\"C1\",\"MFR2\",\"MPN2\",\"1\",\"Unconfirmed\""));
 
     Ok(())
 }
