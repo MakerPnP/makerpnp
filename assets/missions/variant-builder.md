@@ -245,7 +245,8 @@ variant is a target, for later (`UNITASG-7`).
 | 15a. The BOM's format, `Standard`, the default, with headers, or `JlcPcba`, for JLCPCB's assembly service, without: the variant builder's `bom_format`, set with `variantbuilder_cli`'s `--bom-format`, and in the GUI with "BOM format", above "Output BOM"; a BOM read as a table in its format (`VARB-10`, `STORE-17`, `VBGUI-3`, `VBGUI-12`). | Done |
 | 15b. No-place placements left out of the BOM, its designators and quantities (`ISSUE-28`). | Done |
 | 15c. Confirming BOM items, core and CLI: `bom_confirmations` in the variant builder's file, each an item's ref-des set, sorted, its manufacturer, MPN and quantity; `ConfirmBomItems` with `BomConfirmation::Confirmed` or `Unconfirmed`; building keeping only the confirmations that exactly match a new item; the core's BOM view, each item's status worked out once, as the BOM or the confirmations change; `variantbuilder_cli bom list`, `confirm` and `unconfirm`. | Done |
-| 15d. Confirming BOM items, GUI: the BOM panel's status column, green "Confirmed.", red "Unconfirmed.", a checkbox on each row, and "Confirm" and "Unconfirm", for the rows selected, disabled with none. | To do |
+| 15d. Confirming BOM items, GUI: the BOM panel's status column, green "Confirmed.", red "Unconfirmed.", a checkbox on each row, and "Confirm" and "Unconfirm", for the rows selected, disabled with none. | Done |
+| 15e. A BOM in sync with the build: `build_id`, written before each build's outputs, and `bom_consolidation_build_id`, set as a build that succeeds consolidates the confirmations, so a failed build keeps them, and the BOM's out of sync, not read, nor confirmed, until a build succeeds; `bom list` fails; the GUI says "The view is out of sync with the build, rebuild." The BOM's outputs aren't watched, and configuring doesn't read the BOM (`VARB-5`, `VARB-12`, `VARB-13`, `VARBCLI-5`, `VBGUI-19`). | Done |
 
 ### Step 16, mapping results
 

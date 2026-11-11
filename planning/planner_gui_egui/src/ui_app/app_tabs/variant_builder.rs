@@ -3,7 +3,7 @@
 //! "Overview", whose data sources are chosen, in groups, then saved, and built, and a panel for each data source and
 //! output (`VBGUI`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem::discriminant;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,17 +15,18 @@ use egui_extras::{Column, TableBuilder};
 use egui_i18n::tr;
 use egui_ltreeview::TreeViewState;
 use serde::{Deserialize, Serialize};
-use stores_app::{Source, TableKind, TableRow};
+use stores_app::{Revision, Source, TableKind, TableRow};
 use tracing::{debug, info, warn};
 use validator::Validate;
 use variantbuilder_app::variant_builders::{
     DEFAULT_VARIANT_NAME, SubstitutionsSource, design_name, file_name, placements_extensions, source_path, stored_path,
 };
 use variantbuilder_app::{
-    BomFormat, EdaTool, Event, NewVariantBuilder, VariantBuilderChange, VariantBuilderFile, VariantBuilderStatus,
-    VariantBuilderView,
+    BomConfirmation, BomFormat, BomState, BomView, EdaTool, Event, NewVariantBuilder, OperationViewModel, RefDesSet,
+    VariantBuilderChange, VariantBuilderFile, VariantBuilderStatus, VariantBuilderView,
 };
 
+use crate::data_sources::bom::show_bom_table;
 use crate::data_sources::panel::{
     DataSourcePanel, DataSourcePanelUiAction, DataSourcePanelUiCommand, PlacementToLocate, SelectedRow,
 };
@@ -132,6 +133,15 @@ pub struct VariantBuilderTab {
     /// (`FORM-13`).
     #[serde(skip)]
     errors: Errors,
+
+    /// Whether the core's been asked to open the BOM, as its panel was shown (`VBGUI-12`).
+    #[serde(skip)]
+    bom_opened: bool,
+
+    /// The BOM's rows selected, and the revision of the BOM they were selected in, so they're kept only while it's the
+    /// same (`VBGUI-19`).
+    #[serde(skip)]
+    bom_selection: Option<(Revision, BTreeSet<usize>)>,
 }
 
 #[derive(Debug, Clone)]
@@ -166,9 +176,17 @@ pub enum VariantBuilderTabUiCommand {
     /// An error's command, such as "Dismiss" clicked (`FORM-13`).
     Errors(ErrorsUiCommand),
 
+    /// The BOM's rows selected, as the user selected them (`VBGUI-19`).
+    BomRowsSelected(BTreeSet<usize>),
+    /// Confirms, or unconfirms, the BOM's items, by their ref-des sets, "Confirm" or "Unconfirm" clicked, or an item's
+    /// checkbox (`VBGUI-19`).
+    ConfirmBomItems(Vec<RefDesSet>, BomConfirmation),
+
     // internal
     /// Opens the variant builder, reading its file.
     Open,
+    /// Has the core open the variant builder's BOM, as its panel's shown (`VBGUI-12`).
+    OpenBom,
     /// A data source panel's command, such as opening its table, or a cell edited (`VBGUI-11`, `VBGUI-13`).
     Panel(DataSourcePanelUiCommand),
 }
@@ -179,7 +197,9 @@ impl VariantBuilderTabUiCommand {
     fn is_users(&self) -> bool {
         match self {
             VariantBuilderTabUiCommand::Panel(command) => command.is_users(),
-            VariantBuilderTabUiCommand::Errors(_) | VariantBuilderTabUiCommand::Open => false,
+            VariantBuilderTabUiCommand::Errors(_)
+            | VariantBuilderTabUiCommand::Open
+            | VariantBuilderTabUiCommand::OpenBom => false,
             _ => true,
         }
     }
@@ -223,13 +243,22 @@ impl VariantBuilderTab {
         let Some(path) = &self.path else {
             return (None, VariantBuilderStatus::default());
         };
-        let mut view = variant_builders.lock().unwrap().view();
+        let view = variant_builders.lock().unwrap().view();
         (
-            view.variant_builders.remove(path),
+            view.variant_builders.get(path).cloned(),
             view.statuses
-                .remove(path)
+                .get(path)
+                .cloned()
                 .unwrap_or_default(),
         )
+    }
+
+    /// The BOM's rows selected, if it's at the revision they were selected in (`VBGUI-19`).
+    fn bom_selected(&self, bom: &BomView) -> BTreeSet<usize> {
+        match &self.bom_selection {
+            Some((revision, rows)) if *revision == bom.revision => rows.clone(),
+            _ => BTreeSet::new(),
+        }
     }
 
     /// What the variant builder's file says, with the changes to be saved.
@@ -336,11 +365,17 @@ impl UiComponent for VariantBuilderTab {
             }
             Some(path) => {
                 let (view, status) = self.known(&context.variant_builders);
+                let model = context
+                    .variant_builders
+                    .lock()
+                    .unwrap()
+                    .view();
                 let mut viewer = PanelViewer {
                     tab: self,
                     path,
                     view,
                     status,
+                    model,
                     stores: &context.stores,
                 };
                 let mut panels = self.panels.lock().unwrap();
@@ -468,6 +503,36 @@ impl UiComponent for VariantBuilderTab {
             }
             VariantBuilderTabUiCommand::ShowPanel(panel) => {
                 self.panels.lock().unwrap().show(panel);
+                None
+            }
+            VariantBuilderTabUiCommand::OpenBom => {
+                if !self.bom_opened {
+                    self.bom_opened = true;
+                    self.process(&context.variant_builders, |path| Event::OpenBom {
+                        path,
+                    });
+                }
+                None
+            }
+            VariantBuilderTabUiCommand::BomRowsSelected(rows) => {
+                let path = self.path.as_ref()?;
+                let view = context
+                    .variant_builders
+                    .lock()
+                    .unwrap()
+                    .view();
+                // of the BOM as it's shown.
+                if let Some(BomState::Loaded(bom)) = view.boms.get(path) {
+                    self.bom_selection = Some((bom.revision.clone(), rows));
+                }
+                None
+            }
+            VariantBuilderTabUiCommand::ConfirmBomItems(items, confirmation) => {
+                self.process(&context.variant_builders, |path| Event::ConfirmBomItems {
+                    path,
+                    items,
+                    confirmation,
+                });
                 None
             }
             VariantBuilderTabUiCommand::Panel(command) => {
@@ -1237,6 +1302,8 @@ struct PanelViewer<'a> {
     path: &'a Path,
     view: Option<VariantBuilderView>,
     status: VariantBuilderStatus,
+    /// The core's view model, shared, not copied, for the BOM's view (`VBGUI-12`).
+    model: Arc<OperationViewModel>,
     stores: &'a Value<StoresCoreService>,
 }
 
@@ -1378,17 +1445,111 @@ impl PanelViewer<'_> {
                     )));
             }
         }
-        let (kind, path) = match output {
-            Output::Placements => (TableKind::Placements, outputs.placements),
-            // `VARB-10`, in the format of the file as saved, as it's built from.
-            Output::Bom => (
-                TableKind::Bom {
-                    format: view.file.bom_format,
-                },
-                outputs.bom,
-            ),
+        match output {
+            Output::Placements => self.show_table(ui, TableKind::Placements, Source::File(outputs.placements), None),
+            Output::Bom => self.show_bom(ui),
+        }
+    }
+
+    /// The core's view of the BOM, read in the format of the file as saved, as it's built from (`VBGUI-12`, `VARB-10`,
+    /// `VARB-12`), each item's status, and its checkbox, and the buttons that confirm and unconfirm the rows selected
+    /// (`VBGUI-19`).
+    fn show_bom(&self, ui: &mut Ui) {
+        let send = |command| self.tab.component.send(command);
+        let bom = match self.model.boms.get(self.path) {
+            None => {
+                if !self.tab.bom_opened {
+                    send(VariantBuilderTabUiCommand::OpenBom);
+                }
+                ui.spinner();
+                return;
+            }
+            Some(BomState::NotFound {
+                source,
+            }) => {
+                ui.label(tr!("variant-builder-bom-not-found", { source: source.to_string() }));
+                return;
+            }
+            // `VARB-13`, the last build failed, so the BOM may be partial, and isn't shown, nor its items confirmed.
+            Some(BomState::OutOfSync {
+                ..
+            }) => {
+                ui.label(tr!("variant-builder-bom-out-of-sync"));
+                return;
+            }
+            Some(BomState::Loaded(bom)) => bom,
         };
-        self.show_table(ui, kind, Source::File(path), None);
+        // `VARB-12`, the BOM's as it was built, in the format it was built in, until it's built again.
+        if let Some(view) = self
+            .model
+            .variant_builders
+            .get(self.path)
+            && view.file.bom_format != bom.format
+        {
+            ui.label(tr!("variant-builder-bom-format-changed", {
+                built: bom_format_label_of(bom.format),
+                format: bom_format_label_of(view.file.bom_format)
+            }));
+            return;
+        }
+
+        let selected = self.tab.bom_selected(bom);
+        ui.label(tr!("data-source-panel-path", { path: bom.source.to_string() }));
+        ui.horizontal(|ui| {
+            let busy = self.status.busy;
+            for (label, confirmation) in [
+                (tr!("variant-builder-bom-button-confirm"), BomConfirmation::Confirmed),
+                (
+                    tr!("variant-builder-bom-button-unconfirm"),
+                    BomConfirmation::Unconfirmed,
+                ),
+            ] {
+                if ui
+                    .add_enabled(!selected.is_empty() && !busy, Button::new(label))
+                    .clicked()
+                {
+                    let items = selected
+                        .iter()
+                        .filter_map(|&index| bom.rows.get(index))
+                        .map(|row| row.item.ref_des_set.clone())
+                        .collect();
+                    send(VariantBuilderTabUiCommand::ConfirmBomItems(items, confirmation));
+                }
+            }
+            if busy {
+                ui.spinner();
+            }
+        });
+
+        let response = show_bom_table(ui, ui.id().with("bom"), bom, &selected);
+        if let Some(rows) = response.selection {
+            send(VariantBuilderTabUiCommand::BomRowsSelected(rows));
+        }
+        if let Some((index, confirmation)) = response.toggled
+            && let Some(row) = bom.rows.get(index)
+        {
+            send(VariantBuilderTabUiCommand::ConfirmBomItems(
+                vec![row.item.ref_des_set.clone()],
+                confirmation,
+            ));
+        }
+        // `VBGUI-18`, the item's placements are located.
+        if let Some(row) = response
+            .clicked
+            .and_then(|index| bom.rows.get(index))
+        {
+            let designators = row
+                .item
+                .ref_des_set
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            send(VariantBuilderTabUiCommand::Panel(
+                DataSourcePanelUiCommand::RowSelected(SelectedRow::BomItem {
+                    designators,
+                }),
+            ));
+        }
     }
 
     /// The table, with the GUI's one data source panel, as a parts tab shows its parts (`VBGUI-11`, `PARTSRC-3`), which

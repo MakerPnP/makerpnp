@@ -959,6 +959,8 @@ fn a_design_substitutions_values_are_edited_and_its_rows_changed() {
         "\"DipTrace\",\"\",\"\",\"\",\"\",\"\"",
         "\"DipTrace\",\"/C.*/\",\"100nF\",\"CAP_0402\",\"\",\"DERATE 50V\"",
     ]);
+    // once the move's shown, and the row moved selected, or the click is undone by it.
+    app.wait_for_data_table_row("CAP_0402", 3);
 
     app.click_data_table_cell("CAP_0402", "Comment");
     app.wait_for_enabled_button("Remove row");
@@ -1330,12 +1332,11 @@ fn the_bom_is_shown_once_the_variant_is_built() {
     app.wait_for_logs_in_order(&[
         "planner_gui_egui::ui_app::app_tabs::variant_builder: VariantBuilderTab command. command: ShowPanel(BuildOutput)",
         "planner_gui_egui::ui_app::app_tabs::variant_builder: VariantBuilderTab command. command: ShowPanel(Output(Bom))",
-        "stores_app: Received event. event: OpenTable { kind: Bom { format: Standard }, source: ",
-        "stores_app: Event failed. error: DataSourceNotFound {",
+        "variantbuilder_app: Received event. event: OpenBom {",
+        "variantbuilder_app::boms: BOM not found. path: '",
         "planner_gui_egui::ui_app::app_tabs::variant_builder: VariantBuilderTab command. command: BuildClicked",
         "variantbuilder_app: Built variant. path: '",
-        "stores_app: Received event. event: TableSourceChanged { kind: Bom { format: Standard }, ",
-        "stores_app: Loaded table. kind: Bom { format: Standard }, source: '",
+        "variantbuilder_app::boms: Opened BOM. path: '",
     ]);
 
     // and the variant's placements', a coordinate's narrower than a manufacturer's.
@@ -1407,10 +1408,218 @@ fn a_bom_is_built_in_the_format_chosen() {
         "planner_gui_egui::ui_app::app_tabs::variant_builder: VariantBuilderTab command. command: SaveClicked",
         "planner_gui_egui::ui_app::app_tabs::variant_builder: VariantBuilderTab command. command: BuildClicked",
         "variantbuilder_app: Built variant. path: '",
-        "stores_app: Received event. event: OpenTable { kind: Bom { format: JlcPcba }, source: ",
-        "stores_app: Loaded table. kind: Bom { format: JlcPcba }, source: '",
+        "variantbuilder_app: Received event. event: OpenBom {",
+        "stores_service: Performing stores operation. operation: ReadTable { kind: Bom { format: JlcPcba }, ",
+        "variantbuilder_app::boms: Opened BOM. path: '",
     ]);
     app.assert_not_logged("Event failed.");
+}
+
+/// `VBGUI-12`, `VARB-12`, changing the BOM's format, after building, doesn't read the BOM built in the other format: the
+/// panel says the format changed, until it's built again, and then shows it in the new format.
+#[test]
+fn changing_the_bom_format_after_building_shows_the_bom_once_built_again() {
+    let mut app = App::start();
+    let folder = app.folder();
+    given_a_design(&folder);
+    create_design_variant(&mut app, &folder);
+    app.wait_for_tab(FILE_NAME);
+    choose(&mut app, "Parts", folder.join("parts.csv"));
+    choose(&mut app, "Part mappings", folder.join("part-mappings.csv"));
+    app.choose_from_combo_box("BOM format", "JLC PCBA");
+    app.click_button("Save changes");
+    app.wait_for_enabled_button("Build");
+    app.click_button("Build");
+    app.wait_for_text("Built.");
+    app.double_click_text("BOM");
+    app.wait_for_tab("BOM");
+    app.wait_for_text("JLCPCB Part");
+
+    for (format, header) in [("Standard", "RefDesSet"), ("JLC PCBA", "JLCPCB Part")] {
+        app.click_tab("Overview");
+        app.choose_from_combo_box("BOM format", format);
+        app.click_button("Save changes");
+        app.wait_for_enabled_button("Build");
+        app.click_tab("BOM");
+        app.wait_for_text_containing("BOM format changed. Build to update it.");
+
+        app.click_tab("Overview");
+        app.click_button("Build");
+        app.wait_for_text("Built.");
+        app.click_tab("BOM");
+        app.wait_for_text(header);
+        app.wait_until_no_text_contains("BOM format changed.");
+    }
+
+    app.wait_for_logs_in_order(&[
+        "planner_gui_egui::ui_app::app_tabs::variant_builder: VariantBuilderTab command. command: Changed(BomFormat(Standard))",
+        "variantbuilder_app: Configured variant builder. path: '",
+        "variantbuilder_app: Built variant. path: '",
+        "stores_service: Performing stores operation. operation: ReadTable { kind: Bom { format: Standard }, ",
+        "variantbuilder_app::boms: Opened BOM. path: '",
+        "planner_gui_egui::ui_app::app_tabs::variant_builder: VariantBuilderTab command. command: Changed(BomFormat(JlcPcba))",
+        "variantbuilder_app: Configured variant builder. path: '",
+        "variantbuilder_app: Built variant. path: '",
+        "stores_service: Performing stores operation. operation: ReadTable { kind: Bom { format: JlcPcba }, ",
+        "variantbuilder_app::boms: Opened BOM. path: '",
+    ]);
+    app.assert_not_logged("Event failed.");
+    app.assert_not_logged("Unable to read the table.");
+}
+
+/// A design of two resistors, `R1` and `R2`, of one part, and a capacitor, `C1`, of another, `board1`, in the folder.
+fn given_a_design_of_two_parts(folder: &Path) {
+    fs::write(
+        folder.join("board1.csv"),
+        "\"RefDes\",\"Name\",\"Value\",\"Side\",\"X\",\"Y\",\"Rotation\"\n\
+         \"R1\",\"RES_0402\",\"330R\",\"Top\",\"10\",\"20\",\"90\"\n\
+         \"R2\",\"RES_0402\",\"330R\",\"Top\",\"30\",\"20\",\"90\"\n\
+         \"C1\",\"CAP_0402\",\"100nF\",\"Top\",\"50\",\"20\",\"0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        folder.join("parts.csv"),
+        "\"Manufacturer\",\"Mpn\"\n\"MFR1\",\"MPN1\"\n\"MFR2\",\"MPN2\"\n",
+    )
+    .unwrap();
+    fs::write(
+        folder.join("part-mappings.csv"),
+        "\"Eda\",\"Name\",\"Value\",\"Manufacturer\",\"Mpn\"\n\
+         \"DipTrace\",\"RES_0402\",\"330R\",\"MFR1\",\"MPN1\"\n\
+         \"DipTrace\",\"CAP_0402\",\"100nF\",\"MFR2\",\"MPN2\"\n",
+    )
+    .unwrap();
+}
+
+/// `VBGUI-19`, `VARB-11`, items are confirmed with the rows selected, and each with its checkbox, and unconfirmed, the
+/// confirmations written to the variant builder's file at once.
+#[test]
+fn bom_items_are_confirmed_and_unconfirmed() {
+    let mut app = App::start();
+    let folder = app.folder();
+    given_a_design_of_two_parts(&folder);
+    create_design_variant(&mut app, &folder);
+    app.wait_for_tab(FILE_NAME);
+    choose(&mut app, "Parts", folder.join("parts.csv"));
+    choose(&mut app, "Part mappings", folder.join("part-mappings.csv"));
+    app.click_button("Save changes");
+    app.wait_for_enabled_button("Build");
+    app.click_button("Build");
+    app.wait_for_text("Built.");
+
+    app.double_click_text("BOM");
+    app.wait_for_tab("BOM");
+    app.wait_for_text("MPN2");
+    app.wait_for_checkbox("Confirmed: R1, R2", false);
+    app.wait_for_checkbox("Confirmed: C1", false);
+    app.hover_data_table_cell("C1", "◑");
+    app.wait_for_text("Unconfirmed.");
+    app.assert_button_is_disabled("Confirm");
+    app.assert_button_is_disabled("Unconfirm");
+
+    // both rows, the second with Command held.
+    app.click_data_table_cell("R1, R2", "RefDesSet");
+    app.command_click_data_table_cell("C1", "RefDesSet");
+    app.wait_for_enabled_button("Confirm");
+    app.click_button("Confirm");
+
+    app.wait_for_checkbox("Confirmed: R1, R2", true);
+    app.wait_for_checkbox("Confirmed: C1", true);
+    let saved = fs::read_to_string(folder.join(FILE_NAME)).unwrap();
+    assert!(saved.contains("\"mpn\": \"MPN1\""), "{saved}");
+    assert!(saved.contains("\"mpn\": \"MPN2\""), "{saved}");
+    app.hover_data_table_cell("C1", "◑");
+    app.wait_for_text("Confirmed.");
+
+    // each with its checkbox.
+    app.click_checkbox("Confirmed: C1");
+    app.wait_for_checkbox("Confirmed: C1", false);
+    app.click_checkbox("Confirmed: C1");
+    app.wait_for_checkbox("Confirmed: C1", true);
+
+    // the row selected only.
+    app.click_data_table_cell("R1, R2", "RefDesSet");
+    app.wait_for_enabled_button("Unconfirm");
+    app.click_button("Unconfirm");
+    app.wait_for_checkbox("Confirmed: R1, R2", false);
+    app.wait_for_checkbox("Confirmed: C1", true);
+
+    app.wait_for_logs_in_order(&[
+        "planner_gui_egui::ui_app::app_tabs::variant_builder: VariantBuilderTab command. command: BomRowsSelected(",
+        "planner_gui_egui::ui_app::app_tabs::variant_builder: VariantBuilderTab command. command: ConfirmBomItems([RefDesSet({\"R1\", \"R2\"}), RefDesSet({\"C1\"})], Confirmed)",
+        "variantbuilder_app: Confirmed BOM items. path: '",
+        "planner_gui_egui::ui_app::app_tabs::variant_builder: VariantBuilderTab command. command: ConfirmBomItems([RefDesSet({\"C1\"})], Unconfirmed)",
+        "variantbuilder_app: Unconfirmed BOM items. path: '",
+        "planner_gui_egui::ui_app::app_tabs::variant_builder: VariantBuilderTab command. command: ConfirmBomItems([RefDesSet({\"C1\"})], Confirmed)",
+        "variantbuilder_app: Confirmed BOM items. path: '",
+        "planner_gui_egui::ui_app::app_tabs::variant_builder: VariantBuilderTab command. command: ConfirmBomItems([RefDesSet({\"R1\", \"R2\"})], Unconfirmed)",
+        "variantbuilder_app: Unconfirmed BOM items. path: '",
+    ]);
+    app.assert_not_logged("Event failed.");
+}
+
+/// Whether a file can be written.
+#[derive(PartialEq)]
+enum ReadOnly {
+    Yes,
+    No,
+}
+
+/// Makes the file read-only, or writable, so a build can't write it, or can again.
+fn set_readonly(path: &Path, readonly: ReadOnly) {
+    let mut permissions = fs::metadata(path)
+        .unwrap()
+        .permissions();
+    permissions.set_readonly(readonly == ReadOnly::Yes);
+    fs::set_permissions(path, permissions).unwrap();
+}
+
+/// `VBGUI-19`, `VARB-13`, once a build fails, here as the BOM can't be written, the panel says the BOM's out of sync
+/// with the build, without its items, so none can be confirmed, until a build succeeds.
+#[test]
+fn a_bom_out_of_sync_with_the_build_says_so_until_built_again() {
+    let mut app = App::start();
+    let folder = app.folder();
+    given_a_design_of_two_parts(&folder);
+    create_design_variant(&mut app, &folder);
+    app.wait_for_tab(FILE_NAME);
+    choose(&mut app, "Parts", folder.join("parts.csv"));
+    choose(&mut app, "Part mappings", folder.join("part-mappings.csv"));
+    app.click_button("Save changes");
+    app.wait_for_enabled_button("Build");
+    app.click_button("Build");
+    app.wait_for_text("Built.");
+    app.double_click_text("BOM");
+    app.wait_for_tab("BOM");
+    app.wait_for_text("MPN2");
+
+    let bom = folder.join("board1_default_bom.csv");
+    set_readonly(&bom, ReadOnly::Yes);
+    app.click_tab("Overview");
+    app.click_button("Build");
+    app.click_tab("BOM");
+    app.wait_for_text("The view is out of sync with the build, rebuild.");
+    app.wait_until_no_text_contains("MPN2");
+    app.wait_until_no_text_contains("Confirm");
+
+    set_readonly(&bom, ReadOnly::No);
+    app.click_tab("Overview");
+    app.wait_for_enabled_button("Build");
+    app.click_button("Build");
+    app.wait_for_text("Built.");
+    app.click_tab("BOM");
+    app.wait_for_text("MPN2");
+    app.wait_until_no_text_contains("out of sync");
+    app.wait_for_checkbox("Confirmed: C1", false);
+
+    app.wait_for_logs_in_order(&[
+        "planner_gui_egui::ui_app::app_tabs::variant_builder: VariantBuilderTab command. command: BuildClicked",
+        "variantbuilder_app::variant_builders: Building variant. path: '",
+        "variantbuilder_app::boms: BOM out of sync with the build. path: '",
+        "planner_gui_egui::ui_app::app_tabs::variant_builder: VariantBuilderTab command. command: BuildClicked",
+        "variantbuilder_app: Built variant. path: '",
+        "variantbuilder_app::boms: Opened BOM. path: '",
+    ]);
 }
 
 /// The table of the substitutions as they're applied, its header and its rows (`VBGUI-7`).

@@ -20,6 +20,8 @@ use crate::ui_commands::UiCommand;
 
 pub struct VariantBuilderCoreService {
     core: Core<VariantBuilder>,
+    /// The core's view model as it last rendered it.
+    view: Arc<OperationViewModel>,
     runtime: tokio::runtime::Runtime,
     sender: Enqueue<UiCommand>,
     ui_context: egui::Context,
@@ -58,8 +60,11 @@ impl VariantBuilderCoreService {
             .build()
             .expect("a runtime");
 
+        let core = Core::new();
+        let view = Arc::new(core.view());
         Self {
-            core: Core::new(),
+            core,
+            view,
             runtime,
             sender,
             ui_context,
@@ -69,7 +74,14 @@ impl VariantBuilderCoreService {
     /// Processes an event, having the stores service do the operations the core asks for.
     pub fn process(&mut self, event: Event) {
         let effects = self.core.process_event(event);
+        self.refresh_view();
         self.handle_effects(effects);
+    }
+
+    /// Keeps the core's view model, for the tabs to read as each frame is drawn, until the next event, after each, as
+    /// the core may change what it's doing, such as starting to build, without rendering.
+    fn refresh_view(&mut self) {
+        self.view = Arc::new(self.core.view());
     }
 
     /// Gives the core a result of an operation it asked for.
@@ -79,21 +91,23 @@ impl VariantBuilderCoreService {
             self.core
                 .resolve(&mut *request, reply.output)
         };
+        self.refresh_view();
         match result {
             Ok(effects) => self.handle_effects(effects),
             Err(cause) => error!("Unable to give the variant builder core a result. cause: {:?}", cause),
         }
     }
 
-    /// What the core knows of the variant builders, read as each frame is drawn.
-    pub fn view(&self) -> OperationViewModel {
-        self.core.view()
+    /// What the core knows of the variant builders, read as each frame is drawn, shared, not copied, as it has each
+    /// open BOM's table (`VBGUI-12`).
+    pub fn view(&self) -> Arc<OperationViewModel> {
+        self.view.clone()
     }
 
     fn handle_effects(&mut self, effects: Vec<Effect>) {
         for effect in effects {
             match effect {
-                // what the tabs show is read from the core's view model as each frame is drawn.
+                // the view model is read again after each event, see `refresh_view`.
                 Effect::Render(_) => {}
                 Effect::Stores(request) => self.perform(request),
             }

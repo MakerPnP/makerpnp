@@ -120,7 +120,13 @@ shown, and until then MUST say "`The mapping results are to come.`" (the Variant
 `VBGUI-11` does, from where building writes them (`VARB-9`), as the file says, without the changes not yet saved, the
 BOM read in the file's format, its columns being the format's (`VARB-10`, `STORE-17`). Until
 the variant is built, the panel says "`Data source not found.`", and once it's built it's shown, as the output is
-watched (`VBGUI-11`).
+watched (`VBGUI-11`). The BOM's panel MUST show the Variant Builder core's view of the BOM (`VARB-12`), opened as the
+panel's shown, as it has each item's status, which the core works out once, not the GUI as it draws a frame
+(`VBGUI-19`); it's the same table, with the format's columns, and the row selected locates its placements
+(`VBGUI-18`). The GUI MUST keep the core's view as it was last given, not copy it each frame. The BOM's read again once
+the variant's built, not as the file's saved, so if the BOM's format, as it was read, isn't the file's, as saved, the
+panel MUST say "`BOM format changed. Build to update it. built: '<format>', format: '<format>'`", not the table, until
+it's built again.
 
 **VBGUI-13 — Changing part mappings.** *Confirmed.* A part mappings' panel MUST change its data source where it's
 shown, with the stores core (`STORE-19`), each change written at once, so nothing is left unsaved. A cell is edited, in
@@ -293,6 +299,20 @@ sides (`UNITASG-8`). A ref-des not in the variant's placements is left out, and 
 "`Ref-des not in the variant's placements. ref_des: ['R9']`". *Observed*: the variant builder logs the placements it
 asks to locate, such as "`Locate design components. design: 'board1', ref_des: ['R1', 'C1']`".
 
+**VBGUI-19 — Confirming BOM items.** *Confirmed.* The BOM's panel (`VBGUI-12`) MUST let the user confirm each BOM item,
+and unconfirm one confirmed by mistake (`VARB-11`). Its table's first column, headed "`◑`", is each item's status, the
+core's (`VARB-12`): a green circle, saying "`Confirmed.`" when hovered, or a red one, saying "`Unconfirmed.`", the only
+problem an item has so far. The second, headed "`Confirmed`", is a checkbox for each item, named
+"`Confirmed: <ref-des set>`", checked if it's confirmed, which confirms, or unconfirms, it. Above the table, "`Confirm`"
+and "`Unconfirm`" confirm, and unconfirm, the rows selected, any number, a row selected by clicking one of its cells,
+another with Ctrl, or Command on macOS, held, and both are disabled with no row selected. Each confirms by the items'
+ref-des sets (`ConfirmBomItems`), and the core writes the variant builder's file at once, so it's not a change kept
+until "`Save changes`" (`VBGUI-3`), and the panel shows the statuses the core gives. The rows selected are kept while
+the BOM is at the same revision, and none once it changes. While the BOM's out of sync with the build, as the last build
+failed (`VARB-13`), the panel MUST say "`The view is out of sync with the build, rebuild.`", and not show the table, nor
+the buttons, so no item is confirmed, until a build succeeds. *Observed*: the tab logs
+"`BomRowsSelected(<rows>)`", and "`ConfirmBomItems([<ref-des sets>], <Confirmed or Unconfirmed>)`".
+
 ## Acceptance criteria
 
 - `tests/ui/variant_builders.rs` creates a design variant with "`New design variant`", choosing DipTrace and its
@@ -344,18 +364,39 @@ asks to locate, such as "`Locate design components. design: 'board1', ref_des: [
 - `tests/ui/variant_builders.rs` double-clicks "`Build output`", checking it says the mapping results are to come, then
   "`BOM`", checking it says "`Data source not found.`", then builds the variant, and checks the BOM's panel shows its
   columns, the standard format's, the default (`VARB-10`), and rows, and that the tab's "`ShowPanel(BuildOutput)`"
-  and "`ShowPanel(Output(Bom))`", "`stores_app: Received event. event: OpenTable { kind: Bom { format: Standard }, `",
-  "`stores_app: Event failed. error: DataSourceNotFound {`", the tab's "`BuildClicked`",
-  "`variantbuilder_app: Built variant.`",
-  "`stores_app: Received event. event: TableSourceChanged { kind: Bom { format: Standard }, `" and
-  "`stores_app: Loaded table. kind: Bom { format: Standard }, `" are logged, in order (`VBGUI-12`).
+  and "`ShowPanel(Output(Bom))`", "`variantbuilder_app: Received event. event: OpenBom {`",
+  "`variantbuilder_app::boms: BOM not found. path: '`", the tab's "`BuildClicked`",
+  "`variantbuilder_app: Built variant.`" and
+  "`variantbuilder_app::boms: Opened BOM. path: '`" are logged, in order (`VBGUI-12`, `VARB-12`).
+- `tests/ui/variant_builders.rs`'s `bom_items_are_confirmed_and_unconfirmed` builds a design variant of two parts,
+  checks each item's status says "`Unconfirmed.`", its checkbox isn't checked, and "`Confirm`" and "`Unconfirm`" are
+  disabled, selects both rows, the second with Command held, confirms them, checking the file has both, their
+  checkboxes are checked, and a status says "`Confirmed.`", unconfirms one with its checkbox, then confirms it with
+  its checkbox again, and unconfirms one row selected with "`Unconfirm`", and checks the tab's
+  "`BomRowsSelected(`", "`ConfirmBomItems([RefDesSet({\"R1\", \"R2\"}), RefDesSet({\"C1\"})], Confirmed)`" and the
+  core's "`Confirmed BOM items.`" and "`Unconfirmed BOM items.`" lines are logged, in order, with no
+  "`Event failed.`" (`VBGUI-19`, `VARB-11`).
 - `tests/ui/variant_builders.rs`'s `a_bom_is_built_in_the_format_chosen` checks "`BOM format`" shows "`Standard`" to
   begin with, chooses "`JLC PCBA`", saves, checking the file has `"bom_format": "JlcPcba"`, builds, and checks the BOM
   written has no headers, and its panel shows the JLC PCBA format's columns, "`Designator`", "`Footprint`",
   "`JLCPCB Part`", "`Quantity`" and "`Comment`", in order, and that the tab's
-  "`Changed(BomFormat(JlcPcba))`", "`SaveClicked`", "`BuildClicked`" and
-  "`stores_app: Loaded table. kind: Bom { format: JlcPcba }, `" are logged, in order (`VBGUI-3`, `VBGUI-12`,
+  "`Changed(BomFormat(JlcPcba))`", "`SaveClicked`", "`BuildClicked`",
+  "`variantbuilder_app: Built variant.`", "`variantbuilder_app: Received event. event: OpenBom {`", the stores
+  service's "`ReadTable { kind: Bom { format: JlcPcba }, `" and "`variantbuilder_app::boms: Opened BOM. path: '`" are
+  logged, in order (`VBGUI-3`, `VBGUI-12`,
   `VARB-10`).
+- `tests/ui/variant_builders.rs`'s `changing_the_bom_format_after_building_shows_the_bom_once_built_again` builds in
+  the JLC PCBA format, then chooses "`Standard`", saves, checks the BOM's panel says
+  "`BOM format changed. Build to update it.`", builds, and checks the standard format's columns, then the same back to
+  JLC PCBA, checking the tab's "`Changed(BomFormat(`", the core's "`Configured variant builder.`",
+  "`Built variant.`", the stores service's "`ReadTable { kind: Bom { format: `" and "`Opened BOM.`" are logged, in
+  order, with no "`Event failed.`" nor "`Unable to read the table.`" (`VBGUI-12`, `VARB-12`).
+- `tests/ui/variant_builders.rs`'s `a_bom_out_of_sync_with_the_build_says_so_until_built_again` builds, opens the BOM,
+  makes its file read-only, builds again, and checks the panel says
+  "`The view is out of sync with the build, rebuild.`", without the items nor "`Confirm`", then makes it writable,
+  builds, and checks the items are shown again, and that the tab's "`BuildClicked`", the core's
+  "`Building variant.`", "`variantbuilder_app::boms: BOM out of sync with the build. path: '`", "`BuildClicked`",
+  "`Built variant.`" and "`Opened BOM.`" are logged, in order (`VBGUI-19`, `VARB-13`).
 - `tests/ui/variant_builders.rs` checks the "`Overview`"'s fields are narrower once the window is, as it's beside the
   explorer (`VBGUI-8`, `VBGUI-9`).
 - `tests/ui/variant_builders.rs` opens part mappings with an exact pattern, a valid regular expression and one that

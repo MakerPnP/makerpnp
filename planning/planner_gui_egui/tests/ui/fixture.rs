@@ -601,17 +601,34 @@ impl App {
 
     /// Each in its own frame, as they would be for a user.
     fn click_at(&mut self, position: egui::Pos2) {
+        self.click_at_with(position, egui::Modifiers::NONE);
+    }
+
+    /// Clicks at the position, holding the modifiers, such as Ctrl, or Command on macOS, to select another row.
+    fn click_at_with(&mut self, position: egui::Pos2, modifiers: egui::Modifiers) {
         self.harness
             .event(egui::Event::PointerMoved(position));
         self.harness.step();
+        // held for the frames of the click, as a widget reads them from the frame's input, not the button's event, and
+        // only if there are any, so a plain click is as it was.
+        let held = modifiers != egui::Modifiers::NONE;
+        if held {
+            self.harness
+                .event(egui::Event::ModifiersChanged(modifiers));
+        }
         for pressed in [true, false] {
             self.harness
                 .event(egui::Event::PointerButton {
                     pos: position,
                     button: egui::PointerButton::Primary,
                     pressed,
-                    modifiers: egui::Modifiers::NONE,
+                    modifiers,
                 });
+            self.harness.step();
+        }
+        if held {
+            self.harness
+                .event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
             self.harness.step();
         }
     }
@@ -686,6 +703,14 @@ impl App {
         self.click_at(position);
     }
 
+    /// Clicks a data table's cell, as [`Self::click_data_table_cell`] does, with Ctrl, or Command on macOS, which selects
+    /// or deselects its row, keeping the others selected.
+    pub fn command_click_data_table_cell(&mut self, row_text: &str, column: &str) {
+        let position = self.data_table_cell_position(row_text, column);
+
+        self.click_at_with(position, egui::Modifiers::COMMAND);
+    }
+
     /// Moves the pointer over a data table's cell, where the column with this header crosses the row containing the
     /// text, such as to show its tooltip, and away from it first, so a tooltip shown is the cell's.
     pub fn hover_data_table_cell(&mut self, row_text: &str, column: &str) {
@@ -713,6 +738,31 @@ impl App {
         self.harness
             .event(egui::Event::PointerMoved(position));
         self.harness.step();
+    }
+
+    /// Waits until the text is shown in a data table's row, by the row's number, such as once a row moved is shown
+    /// where it was moved to, and the table has handled the change being shown, such as selecting the row moved.
+    pub fn wait_for_data_table_row(&mut self, text: &str, row_number: usize) {
+        self.wait_until(&format!("'{text}' was in row {row_number}"), |app| {
+            let label_y = |wanted: &str| {
+                app.harness
+                    .query_all(By::new().role(Role::Label))
+                    .filter(|label| {
+                        let node = label.accesskit_node();
+                        node.label()
+                            .or_else(|| node.value())
+                            .is_some_and(|text| text == wanted)
+                    })
+                    .map(|label| label.rect().center().y)
+                    .collect::<Vec<_>>()
+            };
+            let rows = label_y(&row_number.to_string());
+            label_y(text).iter().any(|y| {
+                rows.iter()
+                    .any(|row| (row - y).abs() < 1.0)
+            })
+        });
+        self.wait_for_the_layout();
     }
 
     /// Where a data table's row number is, the leftmost label with the number.

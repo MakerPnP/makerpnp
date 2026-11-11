@@ -1354,9 +1354,9 @@ impl Problem {
 
 /// The status column's header, a circle half filled, depicting its two states. egui's own fonts have no traffic light,
 /// nor any colour emoji.
-const STATUS_HEADER: &str = "◑";
+pub(crate) const STATUS_HEADER: &str = "◑";
 /// A status, a circle tinted red or green, as egui's own fonts have no colour emoji, nor `●`.
-const STATUS_GLYPH: &str = "⏺";
+pub(crate) const STATUS_GLYPH: &str = "⏺";
 
 /// The status of a part mapping's, or a substitution's, row: a red circle if it has problems, saying what they are when it's hovered, and a
 /// green one if it has none (`VBGUI-13`).
@@ -1412,7 +1412,7 @@ fn pattern_color(pattern: &Pattern, visuals: &Visuals) -> Color32 {
 /// The field a column shows, by which its width is chosen (`FORM-15`): an EDA placement's field, a pattern or a value
 /// of a field, and a part's other value by the field's name, so a part mapping's `name` pattern is as wide as an EDA
 /// placement's `name`, and the others by what they are.
-fn field_name(column: &TableColumn) -> String {
+pub(crate) fn field_name(column: &TableColumn) -> String {
     match &column.value {
         ColumnValue::RefDes => "refdes".to_string(),
         ColumnValue::Place => "place".to_string(),
